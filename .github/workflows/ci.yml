@@ -13,6 +13,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      - name: Analysis dependencies
+        run: python3 -m pip install -r analysis/requirements.txt
       - name: Unit tests
         run: python3 -m unittest discover -s tests -v
       - name: Repository checks

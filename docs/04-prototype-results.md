@@ -33,4 +33,11 @@ Emulator: Android 17 (API 37), plain AOSP image, 2026-12-27. Indiag set as devic
 ## Not built
 
 Car Wi-Fi trigger, engine-vibration confirmation, mounted-only marking, pause rules, the queue
-limit and upload speed settings from the server, analysis.
+limit and upload speed settings from the server.
+
+## Analysis (M3)
+
+`analysis/analyse.py` recovers a synthetic 20 Hz shake and 440 Hz tone within one frequency bin,
+finds one injected jolt, and matches engine orders. It has not been run on a real car recording.
+Still missing: order tracking over changing speed, wheel and driveline frequencies, comparison of
+two sessions, and plots.
