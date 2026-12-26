@@ -1,0 +1,39 @@
+# Blank template. Real profiles are stored per account on the server, outside the repository.
+vehicle:
+  make_model:
+  model_year:
+  odometer_km:
+  fuel:                    # petrol | diesel | cng | hybrid
+  displacement_l:
+  cylinders:
+  turbocharger:            # true | false
+  idle_rpm_ac_off:
+  idle_rpm_ac_on:
+  transmission:            # type and number of gears
+  drive:                   # FWD | RWD | AWD
+  gear_ratios:
+  final_drive:
+  tyre_size:
+
+accident_and_repair:
+  date:
+  impact_location:
+  repaired_or_replaced: []
+  engine_mounts_changed:
+  wheel_alignment:
+  exhaust:
+  job_card_or_survey_report:
+  mounts_physically_checked_since:
+
+symptoms:
+  # id: description and operating condition
+  worse_cold_or_warm:
+  changes_with_ac:
+  changes_neutral_vs_drive:
+  hum_most_noticeable_at:
+  jolt_frequency:
+  warning_lamps:
+
+reference:
+  identical_car_available:
+  pre_accident_recording:
