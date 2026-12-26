@@ -1,0 +1,25 @@
+# recordings and location history: never commit
+data/
+*.wav
+*.flac
+*.chunk
+
+# secrets
+*.pem
+*.key
+*.jks
+*.keystore
+.env
+
+# tooling
+.venv/
+__pycache__/
+*.pyc
+.gradle/
+.idea/
+build/
+local.properties
+*.apk
+
+# phone inventory holds account names: never commit
+inventory/
