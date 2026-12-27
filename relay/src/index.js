@@ -1,21 +1,35 @@
-// Indiag relay: stores encrypted chunks from paired phones until the laptop collects them.
+// Indiag relay: stores encrypted chunks from paired phones until a collector fetches them.
 // It follows the laptop server's rules: raw data is never modified, and a repeat upload must
-// be identical.
+// be identical. The full protocol is in docs/05-relay-protocol.md.
 //
-//   PUT  /v1/chunks/<session>/<chunk>/<name>   phone: store one file (X-SHA256 required)
-//   POST /v1/chunks/<session>/<chunk>/complete phone: list the files held, write the manifest
-//   PUT  /v1/events                            phone: replace the event log
-//   PUT  /v1/admin/devices/<id>                laptop: register a device (admin token)
+// Phones (X-Device-Id and "Authorization: Bearer <token>"):
+//   PUT  /v1/chunks/<session>/<chunk>/<name>    store one file (X-SHA256 required)
+//   POST /v1/chunks/<session>/<chunk>/complete  list the files held, seal the chunk
+//   PUT  /v1/events                             replace the event log
 //
-// Phones authenticate with X-Device-Id and "Authorization: Bearer <token>". Only the token's
-// SHA-256 is stored. The admin token is the ADMIN_TOKEN secret and never leaves the laptop.
+// Administrators: the root secret (ADMIN_TOKEN) or a registered client (X-Admin-Id and its
+// own token, revocable). Only token hashes are stored.
+//   PUT    /v1/admin/devices/<id>               register a phone (replaces its token)
+//   DELETE /v1/admin/devices/<id>               revoke a phone
+//   GET    /v1/admin/pending                    sealed chunks waiting to be collected
+//   GET    /v1/admin/chunks/<device>/<session>/<chunk>/<name>   download one file
+//   DELETE /v1/admin/chunks/<device>/<session>/<chunk>          delete a collected chunk
+// Root only:
+//   PUT    /v1/admin/clients/<id>               register an administrator client
+//   DELETE /v1/admin/clients/<id>               revoke it
 
 const MAX_BODY = 64 * 1024 * 1024;
+const MAX_FILES = 12; // keeps a chunk's file list inside R2's limit for object metadata
+const PAGE = 100;
 const NAME = /^[A-Za-z0-9_-]{1,64}$/;
 const SHA256 = /^[0-9a-f]{64}$/;
-const FILE_PATH = /^\/v1\/chunks\/(\d{1,20})\/(\d{6,10})\/([a-z_]{1,32}\.(?:wav|csv|json))$/;
+const FILE = "[a-z_]{1,32}\\.(?:wav|csv|json)";
+const FILE_PATH = new RegExp(`^/v1/chunks/(\\d{1,20})/(\\d{6,10})/(${FILE})$`);
 const COMPLETE_PATH = /^\/v1\/chunks\/(\d{1,20})\/(\d{6,10})\/complete$/;
-const DEVICE_PATH = /^\/v1\/admin\/devices\/([A-Za-z0-9_-]{1,64})$/;
+const ADMIN = /^\/v1\/admin\/(devices|clients)\/([A-Za-z0-9_-]{1,64})$/;
+const ADMIN_FILE = new RegExp(
+  `^/v1/admin/chunks/([A-Za-z0-9_-]{1,64})/(\\d{1,20})/(\\d{6,10})/(${FILE})$`);
+const ADMIN_CHUNK = /^\/v1\/admin\/chunks\/([A-Za-z0-9_-]{1,64})\/(\d{1,20})\/(\d{6,10})$/;
 // The relay writes this itself, so a phone must not be able to upload one.
 const RESERVED = "manifest.json";
 
@@ -48,20 +62,32 @@ function bearer(request) {
   return header.startsWith("Bearer ") ? header.slice(7) : "";
 }
 
+/** True if the token matches the hash stored in the record at key. */
+async function tokenMatches(env, key, token) {
+  const stored = await env.CHUNKS.get(key);
+  const presented = await sha256Hex(token);
+  // A missing record is compared against a dummy so that it takes as long as a present one.
+  const expected = stored ? (await stored.json()).token_sha256 : "0".repeat(64);
+  return sameSecret(presented, expected) && Boolean(stored);
+}
+
 /** The device ID if the request carries a registered device's token, otherwise null. */
 async function authenticate(request, env) {
   const id = request.headers.get("X-Device-Id") ?? "";
   if (!NAME.test(id)) return null;
-  const stored = await env.CHUNKS.get(`_devices/${id}`);
-  const presented = await sha256Hex(bearer(request));
-  // An unknown device is compared against a dummy so that it takes as long as a known one.
-  const expected = stored ? (await stored.json()).token_sha256 : "0".repeat(64);
-  return sameSecret(presented, expected) && stored ? id : null;
+  return (await tokenMatches(env, `_devices/${id}`, bearer(request))) ? id : null;
 }
 
-async function isAdmin(request, env) {
-  if (!env.ADMIN_TOKEN) return false;
-  return sameSecret(await sha256Hex(bearer(request)), await sha256Hex(env.ADMIN_TOKEN));
+/** "root" for the ADMIN_TOKEN secret, "client" for a registered client, otherwise null. */
+async function authenticateAdmin(request, env) {
+  const id = request.headers.get("X-Admin-Id");
+  if (id === null) {
+    if (!env.ADMIN_TOKEN) return null;
+    const same = sameSecret(await sha256Hex(bearer(request)), await sha256Hex(env.ADMIN_TOKEN));
+    return same ? "root" : null;
+  }
+  if (!NAME.test(id)) return null;
+  return (await tokenMatches(env, `_admins/${id}`, bearer(request))) ? "client" : null;
 }
 
 /** The body length the client declared, or null if it is missing or too large. */
@@ -103,14 +129,14 @@ async function storeFile(request, env, device, match) {
 }
 
 async function completeChunk(request, env, device, match) {
-  const length = declaredLength(request);
-  if (length === null) return reply(400);
+  if (declaredLength(request) === null) return reply(400);
   let names;
   try {
     names = [...(await request.json()).files];
   } catch {
     return reply(400);
   }
+  if (names.length > MAX_FILES) return reply(400);
   const [, session, chunk] = match;
   const stored = {};
   for (const name of names) {
@@ -122,43 +148,117 @@ async function completeChunk(request, env, device, match) {
   }
   if (names.length && Object.keys(stored).length === names.length) {
     await env.CHUNKS.put(`chunks/${device}/${session}/${chunk}/${RESERVED}`, JSON.stringify(stored));
+    // The marker is what a collector lists: it exists only once the whole chunk is stored.
+    await env.CHUNKS.put(`pending/${device}/${session}/${chunk}`, "", {
+      customMetadata: { files: JSON.stringify(stored) },
+    });
   }
   return reply(200, { files: stored });
 }
 
-async function registerDevice(request, env, id) {
+async function registerRecord(request, env, key, extra) {
   let record;
   try {
     record = await request.json();
   } catch {
     return reply(400);
   }
-  if (!NAME.test(record?.account ?? "") || !SHA256.test(record?.token_sha256 ?? "")) {
-    return reply(400);
+  if (!SHA256.test(record?.token_sha256 ?? "")) return reply(400);
+  const stored = { token_sha256: record.token_sha256 };
+  if (extra) {
+    if (!NAME.test(record?.account ?? "")) return reply(400);
+    stored.account = record.account;
   }
   // Registering again replaces the token, as re-pairing does on the laptop server.
-  await env.CHUNKS.put(
-    `_devices/${id}`,
-    JSON.stringify({ account: record.account, token_sha256: record.token_sha256 }),
-  );
+  await env.CHUNKS.put(key, JSON.stringify(stored));
   return reply(200);
+}
+
+/** Deletes every object under a prefix, then returns how many there were. */
+async function deleteAll(env, prefix) {
+  let count = 0;
+  let cursor;
+  do {
+    const page = await env.CHUNKS.list({ prefix, cursor, limit: 1000 });
+    const keys = page.objects.map((object) => object.key);
+    if (keys.length) await env.CHUNKS.delete(keys);
+    count += keys.length;
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  return count;
+}
+
+async function pending(env, url) {
+  const cursor = url.searchParams.get("cursor") || undefined;
+  const page = await env.CHUNKS.list({
+    prefix: "pending/", cursor, limit: PAGE, include: ["customMetadata"],
+  });
+  const chunks = page.objects.map((object) => {
+    const [, device, session, chunk] = object.key.split("/");
+    return { device, session, chunk, files: JSON.parse(object.customMetadata?.files ?? "{}") };
+  });
+  return reply(200, { chunks, cursor: page.truncated ? page.cursor : null });
+}
+
+async function download(env, match) {
+  const [, device, session, chunk, name] = match;
+  const object = await env.CHUNKS.get(`chunks/${device}/${session}/${chunk}/${name}`);
+  if (!object) return reply(404);
+  return new Response(object.body, {
+    headers: {
+      "Content-Type": "application/octet-stream",
+      "Content-Length": String(object.size),
+      "X-SHA256": object.customMetadata?.sha256 ?? "",
+    },
+  });
+}
+
+async function adminRequest(request, env, pathname, url) {
+  const kind = await authenticateAdmin(request, env);
+  if (kind === null) return reply(401);
+  const { method } = request;
+
+  const record = ADMIN.exec(pathname);
+  if (record) {
+    const [, collection, id] = record;
+    if (collection === "clients" && kind !== "root") return reply(401);
+    const key = `${collection === "clients" ? "_admins" : "_devices"}/${id}`;
+    if (method === "PUT") return registerRecord(request, env, key, collection === "devices");
+    if (method === "DELETE") {
+      await env.CHUNKS.delete(key);
+      return reply(200);
+    }
+    return reply(405);
+  }
+  if (pathname === "/v1/admin/pending") {
+    return method === "GET" ? pending(env, url) : reply(405);
+  }
+  const file = ADMIN_FILE.exec(pathname);
+  if (file) return method === "GET" ? download(env, file) : reply(405);
+
+  const chunk = ADMIN_CHUNK.exec(pathname);
+  if (chunk) {
+    if (method !== "DELETE") return reply(405);
+    const [, device, session, sequence] = chunk;
+    const removed = await deleteAll(env, `chunks/${device}/${session}/${sequence}/`);
+    // The marker goes last: an interrupted delete leaves the chunk listed, and a repeat
+    // finishes the job, so no data is ever left unlisted.
+    await env.CHUNKS.delete(`pending/${device}/${session}/${sequence}`);
+    return reply(200, { removed });
+  }
+  return reply(404);
 }
 
 export default {
   async fetch(request, env) {
-    const { pathname } = new URL(request.url);
+    const url = new URL(request.url);
+    const { pathname } = url;
 
     if (pathname === "/v1/health" && request.method === "GET") {
       await env.CHUNKS.list({ limit: 1 });
       return reply(200, { ok: true });
     }
-
-    const deviceMatch = DEVICE_PATH.exec(pathname);
-    if (deviceMatch) {
-      if (request.method !== "PUT") return reply(405);
-      if (!(await isAdmin(request, env))) return reply(401);
-      return registerDevice(request, env, deviceMatch[1]);
-    }
+    if (pathname.startsWith("/v1/admin/")) return adminRequest(request, env, pathname, url);
 
     const device = await authenticate(request, env);
     if (device === null) return reply(401);

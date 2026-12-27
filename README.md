@@ -8,6 +8,7 @@ vibration, sound and location; a laptop analyses the data.
 - [Open questions](docs/open-questions.md)
 - [Device owner migration](docs/03-device-owner-migration.md)
 - [Prototype results](docs/04-prototype-results.md)
+- [Relay protocol](docs/05-relay-protocol.md)
 
 ## Layout
 
@@ -15,7 +16,7 @@ vibration, sound and location; a laptop analyses the data.
 |---|---|
 | `android/` | Phone service (no screens) |
 | `server/` | Receiving server, Python standard library only |
-| `relay/` | Cloudflare Worker that holds uploads in a private R2 bucket until the laptop collects them |
+| `relay/` | Cloudflare Worker that holds uploads in a private R2 bucket until an administrator client collects them |
 | `analysis/` | Spectra, idle jolts and candidate sources for one session |
 | `tools/` | Pairing, phone inventory, repository checks |
 

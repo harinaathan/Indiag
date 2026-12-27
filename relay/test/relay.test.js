@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { beforeEach, test } from "node:test";
 import worker from "../src/index.js";
 
-/** Just enough of an R2 bucket for the Worker: put with sha256 and onlyIf, head, get, list. */
+/** Just enough of an R2 bucket for the Worker: put with sha256 and onlyIf, head, get, list, delete. */
 class FakeBucket {
   objects = new Map();
 
@@ -24,11 +24,28 @@ class FakeBucket {
 
   async get(key) {
     const object = this.objects.get(key);
-    return object ? { json: async () => JSON.parse(object.bytes.toString()) } : null;
+    if (!object) return null;
+    return {
+      json: async () => JSON.parse(object.bytes.toString()),
+      body: new Uint8Array(object.bytes),
+      size: object.bytes.length,
+      customMetadata: object.customMetadata,
+    };
   }
 
-  async list() {
-    return { objects: [] };
+  async list({ prefix = "", cursor, limit = 1000 } = {}) {
+    const keys = [...this.objects.keys()].filter((k) => k.startsWith(prefix)).sort()
+      .filter((k) => cursor === undefined || k > cursor);
+    const page = keys.slice(0, limit);
+    return {
+      objects: page.map((key) => ({ key, customMetadata: this.objects.get(key).customMetadata })),
+      truncated: keys.length > limit,
+      cursor: page.at(-1),
+    };
+  }
+
+  async delete(keys) {
+    for (const key of [keys].flat()) this.objects.delete(key);
   }
 }
 
@@ -187,4 +204,125 @@ test("devices cannot reach one another's folders", async () => {
   });
   assert.ok(env.CHUNKS.objects.has("chunks/phone2/1700000000/000001/audio.wav"));
   assert.equal(env.CHUNKS.objects.has("chunks/phone1/1700000000/000001/audio.wav"), false);
+});
+
+// ---- collecting: pending, download, delete, administrator clients, revoking ----
+
+const as = (id, token) => ({ "X-Admin-Id": id, Authorization: `Bearer ${token}` });
+const chunkPath = "1700000000/000001";
+
+async function sealedChunk(device = "phone1", headers = asPhone()) {
+  const put = (name, body) => call("PUT", `/v1/chunks/${chunkPath}/${name}`, {
+    headers: { ...headers, "X-SHA256": sha(body) }, body });
+  await put("audio.wav", "audio");
+  await put("motion.csv", "t,x");
+  const done = await call("POST", `/v1/chunks/${chunkPath}/complete`, {
+    headers, body: JSON.stringify({ files: ["audio.wav", "motion.csv"] }) });
+  assert.equal(done.status, 200);
+}
+
+test("nothing is pending until a chunk is sealed", async () => {
+  await upload("audio");
+  const before = await (await call("GET", "/v1/admin/pending", { headers: asAdmin })).json();
+  assert.deepEqual(before.chunks, []);
+  await sealedChunk();
+  const after = await (await call("GET", "/v1/admin/pending", { headers: asAdmin })).json();
+  assert.deepEqual(after.chunks, [{
+    device: "phone1", session: "1700000000", chunk: "000001",
+    files: { "audio.wav": sha("audio"), "motion.csv": sha("t,x") },
+  }]);
+  assert.equal(after.cursor, null);
+});
+
+test("the pending list is paged", async () => {
+  for (let i = 0; i < 101; i++) {
+    env.CHUNKS.objects.set(`pending/phone1/1/${String(i).padStart(6, "0")}`,
+      { bytes: Buffer.alloc(0), customMetadata: { files: "{}" } });
+  }
+  const first = await (await call("GET", "/v1/admin/pending", { headers: asAdmin })).json();
+  assert.equal(first.chunks.length, 100);
+  assert.ok(first.cursor);
+  const second = await (await call("GET", `/v1/admin/pending?cursor=${first.cursor}`, { headers: asAdmin })).json();
+  assert.equal(second.chunks.length, 1);
+  assert.equal(second.cursor, null);
+});
+
+test("a chunk with too many files is refused", async () => {
+  const files = Array.from({ length: 13 }, (_, i) => `f${i}.csv`);
+  const response = await call("POST", `/v1/chunks/${chunkPath}/complete`, {
+    headers: asPhone(), body: JSON.stringify({ files }) });
+  assert.equal(response.status, 400);
+});
+
+test("a collector downloads exactly what was stored", async () => {
+  await sealedChunk();
+  const response = await call("GET", `/v1/admin/chunks/phone1/${chunkPath}/audio.wav`, { headers: asAdmin });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("X-SHA256"), sha("audio"));
+  assert.equal(await response.text(), "audio");
+  assert.equal((await call("GET", `/v1/admin/chunks/phone1/${chunkPath}/gps.csv`, { headers: asAdmin })).status, 404);
+});
+
+test("phones cannot reach the administrator endpoints", async () => {
+  await sealedChunk();
+  assert.equal((await call("GET", "/v1/admin/pending", { headers: asPhone() })).status, 401);
+  assert.equal((await call("GET", `/v1/admin/chunks/phone1/${chunkPath}/audio.wav`, { headers: asPhone() })).status, 401);
+  assert.equal((await call("DELETE", `/v1/admin/chunks/phone1/${chunkPath}`, { headers: asPhone() })).status, 401);
+  assert.equal((await call("GET", "/v1/admin/pending")).status, 401);
+});
+
+test("deleting a chunk removes its files, manifest and marker, and only those", async () => {
+  await sealedChunk();
+  await call("PUT", "/v1/events", { headers: asPhone(), body: "log" });
+  const other = "/v1/chunks/1700000000/000002/audio.wav";
+  await call("PUT", other, { headers: asPhone({ "X-SHA256": sha("next") }), body: "next" });
+
+  const response = await call("DELETE", `/v1/admin/chunks/phone1/${chunkPath}`, { headers: asAdmin });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).removed, 3); // audio, motion, manifest
+  const left = [...env.CHUNKS.objects.keys()].filter((k) => k.includes("000001"));
+  assert.deepEqual(left, []);
+  assert.ok(env.CHUNKS.objects.has("chunks/phone1/1700000000/000002/audio.wav"));
+  assert.ok(env.CHUNKS.objects.has("events/phone1.log"));
+  const pending = await (await call("GET", "/v1/admin/pending", { headers: asAdmin })).json();
+  assert.deepEqual(pending.chunks, []);
+});
+
+test("deleting twice, or finishing an interrupted delete, succeeds", async () => {
+  await sealedChunk();
+  env.CHUNKS.objects.delete(`chunks/phone1/${chunkPath}/audio.wav`); // as if a delete was cut short
+  assert.equal((await call("DELETE", `/v1/admin/chunks/phone1/${chunkPath}`, { headers: asAdmin })).status, 200);
+  assert.equal((await call("DELETE", `/v1/admin/chunks/phone1/${chunkPath}`, { headers: asAdmin })).status, 200);
+  assert.equal(env.CHUNKS.objects.has(`pending/phone1/${chunkPath}`), false);
+});
+
+test("an administrator client works with its own token and can be revoked", async () => {
+  const register = (id, token, headers) => call("PUT", `/v1/admin/clients/${id}`, {
+    headers, body: JSON.stringify({ token_sha256: sha(token) }) });
+  assert.equal((await register("tablet", "tablet-secret", asAdmin)).status, 200);
+  await sealedChunk();
+
+  const client = as("tablet", "tablet-secret");
+  assert.equal((await call("GET", "/v1/admin/pending", { headers: client })).status, 200);
+  assert.equal((await call("DELETE", `/v1/admin/chunks/phone1/${chunkPath}`, { headers: client })).status, 200);
+  // A client can pair phones but cannot mint other administrators.
+  assert.equal((await call("PUT", "/v1/admin/devices/phone3", { headers: client,
+    body: JSON.stringify({ account: "alice", token_sha256: sha("z") }) })).status, 200);
+  assert.equal((await register("rival", "r", client)).status, 401);
+
+  assert.equal((await call("DELETE", "/v1/admin/clients/tablet", { headers: asAdmin })).status, 200);
+  assert.equal((await call("GET", "/v1/admin/pending", { headers: client })).status, 401);
+});
+
+test("the root token is not accepted as a client, nor a client token as root", async () => {
+  await call("PUT", "/v1/admin/clients/tablet", { headers: asAdmin, body: JSON.stringify({ token_sha256: sha("t") }) });
+  assert.equal((await call("GET", "/v1/admin/pending", { headers: as("tablet", ADMIN) })).status, 401);
+  assert.equal((await call("GET", "/v1/admin/pending", { headers: { Authorization: "Bearer t" } })).status, 401);
+  assert.equal((await call("GET", "/v1/admin/pending", { headers: as("ghost", "t") })).status, 401);
+});
+
+test("a revoked phone can no longer upload", async () => {
+  assert.equal((await upload("audio")).status, 200);
+  assert.equal((await call("DELETE", "/v1/admin/devices/phone1", { headers: asAdmin })).status, 200);
+  assert.equal((await upload("more", "/v1/chunks/1700000000/000002/audio.wav")).status, 401);
 });
