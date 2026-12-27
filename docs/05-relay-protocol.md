@@ -91,4 +91,9 @@ which could otherwise substitute its own.
 
 - The administrator app itself
 - Per-device storage limits, and the bucket's expiry rule for chunks nobody collects
-- Checking the sealing code on a real Android runtime; the unit tests use the desktop Java one
+
+## Verified
+
+- Files sealed by the phone on an Android 17 (API 37) emulator, pairing with a test key, were decrypted by the
+  Python reference implementation: 15 files, every GCM tag valid. So Android's own crypto provider and the
+  reference agree on RSA-OAEP with SHA-256 and MGF1 SHA-256 (2026-12-27). Not yet tried on the Samsung phone.
