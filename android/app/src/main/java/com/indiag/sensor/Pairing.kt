@@ -14,12 +14,34 @@ object Pairing {
             prefs(context).edit().putString("device_id", it).commit()
         }
 
-    fun save(context: Context, url: String?, token: String?, fingerprint: String?): Boolean {
-        if (url?.startsWith("https://") != true || token.isNullOrEmpty() || fingerprint?.length != 64) return false
+    /**
+     * [fingerprint] pins the laptop's own certificate; leave it empty for the relay, which has an
+     * ordinary one. A relay holds data for others to collect, so it needs [recipient]: the
+     * administrator's public key (base64 X.509), used to encrypt everything before it leaves the phone.
+     */
+    fun save(
+        context: Context,
+        url: String?,
+        token: String?,
+        fingerprint: String?,
+        recipient: String? = null,
+    ): Boolean {
+        if (url?.startsWith("https://") != true || token.isNullOrEmpty()) return false
+        val pin = fingerprint.orEmpty()
+        if (pin.isNotEmpty() && pin.length != 64) return false
+        val key = recipient.orEmpty()
+        if (key.isNotEmpty() && RsaSealer.parse(key) == null) return false
+        if (pin.isEmpty() && key.isEmpty()) return false
         return prefs(context).edit()
-            .putString("url", url).putString("token", token).putString("fingerprint", fingerprint)
+            .putString("url", url).putString("token", token)
+            .putString("fingerprint", pin).putString("recipient", key)
             .commit()
     }
+
+    /** Encrypts uploads for the administrator, or null when this phone is paired with the laptop directly. */
+    fun sealer(context: Context): Sealer? =
+        prefs(context).getString("recipient", null)?.takeIf { it.isNotEmpty() }
+            ?.let { RsaSealer.parse(it) }?.let { RsaSealer(it) }
 
     private val ADDRESS = Regex("([0-9A-F]{2}:){5}[0-9A-F]{2}")
 
@@ -37,7 +59,7 @@ object Pairing {
             prefs.getString("url", null) ?: return null,
             deviceId(context),
             prefs.getString("token", null) ?: return null,
-            prefs.getString("fingerprint", null) ?: return null,
+            prefs.getString("fingerprint", null),
         )
     }
 }

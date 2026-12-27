@@ -12,16 +12,22 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
 import org.json.JSONObject
 
-/** HTTPS to the paired server, trusting only the certificate whose fingerprint was paired. */
+/**
+ * HTTPS to the paired server. With a fingerprint, only that exact certificate is trusted (the laptop's
+ * self-signed one). Without one, the relay's certificate is checked normally, name included.
+ */
 class HttpsServer(
     private val baseUrl: String,
     private val deviceId: String,
     private val token: String,
-    fingerprint: String,
+    fingerprint: String?,
 ) : Server {
-    private val sockets = SSLContext.getInstance("TLS").apply {
-        init(null, arrayOf(PinnedTrust(fingerprint.lowercase())), null)
-    }.socketFactory
+    private val pinned = !fingerprint.isNullOrEmpty()
+    private val sockets = if (pinned) {
+        SSLContext.getInstance("TLS").apply {
+            init(null, arrayOf(PinnedTrust(fingerprint!!.lowercase())), null)
+        }.socketFactory
+    } else null
 
     override fun putFile(path: String, file: File, sha256: String) {
         val connection = open("PUT", "/v1/chunks/$path")
@@ -53,9 +59,11 @@ class HttpsServer(
 
     private fun open(method: String, path: String): HttpsURLConnection {
         val connection = URL(baseUrl.trimEnd('/') + path).openConnection() as HttpsURLConnection
-        connection.sslSocketFactory = sockets
-        // The exact certificate is pinned, so the name in it does not matter.
-        connection.setHostnameVerifier { _, _ -> true }
+        if (sockets != null) {
+            connection.sslSocketFactory = sockets
+            // The exact certificate is pinned, so the name in it does not matter.
+            connection.setHostnameVerifier { _, _ -> true }
+        }
         connection.requestMethod = method
         connection.connectTimeout = 10_000
         connection.readTimeout = 30_000
