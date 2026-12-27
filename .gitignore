@@ -23,3 +23,6 @@ local.properties
 
 # phone inventory holds account names: never commit
 inventory/
+
+# analysis reports describe a particular car: keep them out of the public repo
+report*.md
