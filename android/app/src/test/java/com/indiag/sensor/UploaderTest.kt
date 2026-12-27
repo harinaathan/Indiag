@@ -4,6 +4,7 @@ import java.io.File
 import java.io.IOException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -92,10 +93,28 @@ class UploaderTest {
 
     @Test fun sealedCopiesAreNotUploadedAsRecordings() {
         val dir = chunk("100/000000")
-        File(dir, ".sealed").mkdirs()
-        File(dir, ".sealed/audio.wav").writeBytes(ByteArray(3))
+        File(dir, ".sealed-abc").mkdirs()
+        File(dir, ".sealed-abc/audio.wav").writeBytes(ByteArray(3))
         val server = FakeServer()
         Uploader.drain(folder.root, server, RsaSealer(key.public))
         assertEquals(setOf("100/000000/audio.wav"), server.sent.keys)
+    }
+
+    @Test fun aNewKeyMeansTheChunkIsSealedAgainForIt() {
+        val dir = chunk("100/000000")
+        val plain = File(dir, "audio.wav").readBytes()
+        val server = FakeServer().apply { failCompletes = 1 }
+        val old = RsaSealer(key.public)
+        assertThrows(IOException::class.java) { Uploader.drain(folder.root, server, old) }
+        val sealedForOld = server.sent.getValue("100/000000/audio.wav").second
+
+        // Paired again with another administrator key before the retry.
+        val other = java.security.KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+        val fresh = FakeServer()
+        assertEquals(1, Uploader.drain(folder.root, fresh, RsaSealer(other.public)))
+        val sealedForNew = fresh.sent.getValue("100/000000/audio.wav").second
+        assertFalse(sealedForNew.contentEquals(sealedForOld))
+        assertFalse(sealedForNew.contentEquals(plain))
+        assertNotEquals(old.id, RsaSealer(other.public).id)
     }
 }

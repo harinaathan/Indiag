@@ -26,17 +26,21 @@ object Uploader {
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    private const val SEALED = ".sealed"
+    private const val SEALED = ".sealed-"
 
     /**
      * What to upload for each file of a chunk. With a sealer these are encrypted copies, made once
      * and reused on a retry: the server refuses a different file under the same name, and a fresh
-     * encryption would differ even though the recording is the same.
+     * encryption would differ even though the recording is the same. They are kept per key: if the
+     * phone is paired with another key, copies sealed for the old one are discarded and made again.
      */
     private fun toSend(chunk: File, sealer: Sealer?): List<Pair<String, File>> {
         val files = chunk.listFiles().orEmpty().filter { it.isFile }.sortedBy { it.name }
         if (sealer == null) return files.map { it.name to it }
-        val dir = File(chunk, SEALED).apply { mkdirs() }
+        val name = SEALED + sealer.id
+        chunk.listFiles { f -> f.isDirectory && f.name.startsWith(SEALED) && f.name != name }
+            ?.forEach { it.deleteRecursively() }
+        val dir = File(chunk, name).apply { mkdirs() }
         return files.map { plain ->
             val sealed = File(dir, plain.name)
             if (!sealed.exists()) {

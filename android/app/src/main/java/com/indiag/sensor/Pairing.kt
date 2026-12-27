@@ -1,6 +1,7 @@
 package com.indiag.sensor
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import java.util.UUID
 
 /** The phone's identity, its server and the car's Bluetooth address. No account or vehicle data. */
@@ -26,7 +27,9 @@ object Pairing {
         fingerprint: String?,
         recipient: String? = null,
     ): Boolean {
-        if (url?.startsWith("https://") != true || token.isNullOrEmpty()) return false
+        val debuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+        val allowed = url?.startsWith("https://") == true || (debuggable && url?.startsWith("http://10.0.2.2") == true)
+        if (!allowed || token.isNullOrEmpty()) return false
         val pin = fingerprint.orEmpty()
         if (pin.isNotEmpty() && pin.length != 64) return false
         val key = recipient.orEmpty()

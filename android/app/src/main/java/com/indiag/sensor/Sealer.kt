@@ -19,6 +19,9 @@ import javax.crypto.spec.SecretKeySpec
 
 /** Encrypts a file so that only the holder of the administrator's private key can read it. */
 interface Sealer {
+    /** Names the key the files are sealed for, so that sealed copies are never reused for another key. */
+    val id: String
+
     /** Writes the encrypted form of [plain] to [sealed]. */
     fun seal(plain: File, sealed: File)
 }
@@ -32,6 +35,9 @@ interface Sealer {
  * the ciphertext are authenticated as GCM associated data. See docs/05-relay-protocol.md.
  */
 class RsaSealer(private val recipient: PublicKey, private val random: SecureRandom = SecureRandom()) : Sealer {
+    override val id: String = java.security.MessageDigest.getInstance("SHA-256").digest(recipient.encoded)
+        .joinToString("") { "%02x".format(it) }.take(12)
+
     override fun seal(plain: File, sealed: File) {
         val aes = KeyGenerator.getInstance("AES").apply { init(256, random) }.generateKey()
         val wrapped = Cipher.getInstance("RSA/ECB/OAEPPadding").run {

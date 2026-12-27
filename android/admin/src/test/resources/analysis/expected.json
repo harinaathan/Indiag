@@ -1,0 +1,365 @@
+{
+ "estimated": {
+  "accel_rate": 100.0656931275544,
+  "resolution": 0.125082116409443,
+  "gaps": [
+   [
+    19.989995475,
+    1.0100176889999979
+   ]
+  ],
+  "idle_seconds": 33.15821732999464,
+  "location_known": true,
+  "vibration": {
+   "x": [
+    [
+     25.00034207263751,
+     0.028586825421182047,
+     13.193414905980722
+    ],
+    [
+     12.511649543658315,
+     0.013495475065563237,
+     6.228442622431311
+    ]
+   ],
+   "y": [
+    [
+     25.003912064070388,
+     0.016912390518834055,
+     73.94944311066484
+    ]
+   ],
+   "z": [
+    [
+     12.498717058731788,
+     0.014419207765245141,
+     10.25894333059552
+    ]
+   ]
+  },
+  "audio": [
+   [
+    99.99991073293208,
+    0.1414010462326288,
+    536.4962028064664
+   ],
+   [
+    199.99992752256506,
+    0.07061889427650885,
+    267.9383896736387
+   ]
+  ],
+  "jolts": [
+   [
+    2.9981687329995155,
+    1.1046267003498271,
+    "x"
+   ],
+   [
+    11.002910167998222,
+    1.0200736561351738,
+    "x"
+   ]
+  ],
+  "rpm": 750.0102621791252,
+  "rpm_estimated": true,
+  "cylinders": 4,
+  "start": 0.000138233
+ },
+ "given": {
+  "accel_rate": 100.0656931275544,
+  "resolution": 0.125082116409443,
+  "gaps": [
+   [
+    19.989995475,
+    1.0100176889999979
+   ]
+  ],
+  "idle_seconds": 33.15821732999464,
+  "location_known": true,
+  "vibration": {
+   "x": [
+    [
+     25.00034207263751,
+     0.028586825421182047,
+     13.193414905980722
+    ],
+    [
+     12.511649543658315,
+     0.013495475065563237,
+     6.228442622431311
+    ]
+   ],
+   "y": [
+    [
+     25.003912064070388,
+     0.016912390518834055,
+     73.94944311066484
+    ]
+   ],
+   "z": [
+    [
+     12.498717058731788,
+     0.014419207765245141,
+     10.25894333059552
+    ]
+   ]
+  },
+  "audio": [
+   [
+    99.99991073293208,
+    0.1414010462326288,
+    536.4962028064664
+   ],
+   [
+    199.99992752256506,
+    0.07061889427650885,
+    267.9383896736387
+   ]
+  ],
+  "jolts": [
+   [
+    2.9981687329995155,
+    1.1046267003498271,
+    "x"
+   ],
+   [
+    11.002910167998222,
+    1.0200736561351738,
+    "x"
+   ]
+  ],
+  "rpm": 750.0,
+  "rpm_estimated": false,
+  "cylinders": 4,
+  "start": 0.000138233
+ },
+ "candidates": [
+  {
+   "freq": 12.5,
+   "rpm": 750.0,
+   "cylinders": 2,
+   "resolution": 0.125,
+   "found": [
+    [
+     1.0,
+     "firing frequency: normal combustion; high levels point to mounts or exhaust contact"
+    ]
+   ]
+  },
+  {
+   "freq": 25.0,
+   "rpm": 750.0,
+   "cylinders": 2,
+   "resolution": 0.125,
+   "found": [
+    [
+     2.0,
+     "second firing harmonic: combustion, mounts or exhaust"
+    ]
+   ]
+  },
+  {
+   "freq": 6.25,
+   "rpm": 750.0,
+   "cylinders": 2,
+   "resolution": 0.125,
+   "found": [
+    [
+     0.5,
+     "camshaft speed: uneven combustion between cylinders, injector or valve fault"
+    ]
+   ]
+  },
+  {
+   "freq": 30.0,
+   "rpm": 900.0,
+   "cylinders": 2,
+   "resolution": 0.125,
+   "found": [
+    [
+     2.0,
+     "second firing harmonic: combustion, mounts or exhaust"
+    ]
+   ]
+  },
+  {
+   "freq": 60.0,
+   "rpm": 900.0,
+   "cylinders": 2,
+   "resolution": 0.125,
+   "found": []
+  },
+  {
+   "freq": 12.5,
+   "rpm": 750.0,
+   "cylinders": 3,
+   "resolution": 0.125,
+   "found": [
+    [
+     1.0,
+     "crankshaft speed: crank, flywheel, clutch or pulley imbalance; three-cylinder engines also rock at this order by design"
+    ]
+   ]
+  },
+  {
+   "freq": 25.0,
+   "rpm": 750.0,
+   "cylinders": 3,
+   "resolution": 0.125,
+   "found": [
+    [
+     2.0,
+     "twice crankshaft speed: accessory drive or secondary engine forces"
+    ]
+   ]
+  },
+  {
+   "freq": 6.25,
+   "rpm": 750.0,
+   "cylinders": 3,
+   "resolution": 0.125,
+   "found": [
+    [
+     0.5,
+     "camshaft speed: uneven combustion between cylinders, injector or valve fault"
+    ]
+   ]
+  },
+  {
+   "freq": 30.0,
+   "rpm": 900.0,
+   "cylinders": 3,
+   "resolution": 0.125,
+   "found": [
+    [
+     2.0,
+     "twice crankshaft speed: accessory drive or secondary engine forces"
+    ]
+   ]
+  },
+  {
+   "freq": 60.0,
+   "rpm": 900.0,
+   "cylinders": 3,
+   "resolution": 0.125,
+   "found": []
+  },
+  {
+   "freq": 12.5,
+   "rpm": 750.0,
+   "cylinders": 4,
+   "resolution": 0.125,
+   "found": [
+    [
+     1.0,
+     "crankshaft speed: crank, flywheel, clutch or pulley imbalance"
+    ]
+   ]
+  },
+  {
+   "freq": 25.0,
+   "rpm": 750.0,
+   "cylinders": 4,
+   "resolution": 0.125,
+   "found": [
+    [
+     2.0,
+     "twice crankshaft speed: accessory drive or secondary engine forces"
+    ]
+   ]
+  },
+  {
+   "freq": 6.25,
+   "rpm": 750.0,
+   "cylinders": 4,
+   "resolution": 0.125,
+   "found": [
+    [
+     0.5,
+     "camshaft speed: uneven combustion between cylinders, injector or valve fault"
+    ]
+   ]
+  },
+  {
+   "freq": 30.0,
+   "rpm": 900.0,
+   "cylinders": 4,
+   "resolution": 0.125,
+   "found": [
+    [
+     2.0,
+     "twice crankshaft speed: accessory drive or secondary engine forces"
+    ]
+   ]
+  },
+  {
+   "freq": 60.0,
+   "rpm": 900.0,
+   "cylinders": 4,
+   "resolution": 0.125,
+   "found": [
+    [
+     4.0,
+     "second firing harmonic: combustion, mounts or exhaust"
+    ]
+   ]
+  },
+  {
+   "freq": 12.5,
+   "rpm": 750.0,
+   "cylinders": 6,
+   "resolution": 0.125,
+   "found": [
+    [
+     1.0,
+     "crankshaft speed: crank, flywheel, clutch or pulley imbalance"
+    ]
+   ]
+  },
+  {
+   "freq": 25.0,
+   "rpm": 750.0,
+   "cylinders": 6,
+   "resolution": 0.125,
+   "found": [
+    [
+     2.0,
+     "twice crankshaft speed: accessory drive or secondary engine forces"
+    ]
+   ]
+  },
+  {
+   "freq": 6.25,
+   "rpm": 750.0,
+   "cylinders": 6,
+   "resolution": 0.125,
+   "found": [
+    [
+     0.5,
+     "camshaft speed: uneven combustion between cylinders, injector or valve fault"
+    ]
+   ]
+  },
+  {
+   "freq": 30.0,
+   "rpm": 900.0,
+   "cylinders": 6,
+   "resolution": 0.125,
+   "found": [
+    [
+     2.0,
+     "twice crankshaft speed: accessory drive or secondary engine forces"
+    ]
+   ]
+  },
+  {
+   "freq": 60.0,
+   "rpm": 900.0,
+   "cylinders": 6,
+   "resolution": 0.125,
+   "found": []
+  }
+ ]
+}

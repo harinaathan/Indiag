@@ -3,6 +3,7 @@ package com.indiag.sensor
 import android.annotation.SuppressLint
 import java.io.File
 import java.io.IOException
+import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.security.cert.CertificateException
@@ -57,9 +58,10 @@ class HttpsServer(
         read(connection)
     }
 
-    private fun open(method: String, path: String): HttpsURLConnection {
-        val connection = URL(baseUrl.trimEnd('/') + path).openConnection() as HttpsURLConnection
-        if (sockets != null) {
+    private fun open(method: String, path: String): HttpURLConnection {
+        // Plain HTTP exists only for debug builds talking to a relay on the development machine.
+        val connection = URL(baseUrl.trimEnd('/') + path).openConnection() as HttpURLConnection
+        if (connection is HttpsURLConnection && sockets != null) {
             connection.sslSocketFactory = sockets
             // The exact certificate is pinned, so the name in it does not matter.
             connection.setHostnameVerifier { _, _ -> true }
@@ -72,7 +74,7 @@ class HttpsServer(
         return connection
     }
 
-    private fun read(connection: HttpsURLConnection): String {
+    private fun read(connection: HttpURLConnection): String {
         val status = connection.responseCode
         if (status != 200) {
             connection.disconnect()
