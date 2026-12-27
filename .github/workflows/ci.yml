@@ -20,6 +20,17 @@ jobs:
       - name: Repository checks
         run: python3 tools/check_repo.py
 
+  relay:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+      - name: Relay unit tests
+        working-directory: relay
+        run: npm test
+
   android:
     runs-on: ubuntu-latest
     steps:

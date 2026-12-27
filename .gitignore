@@ -11,6 +11,11 @@ data/
 *.keystore
 .env
 
+# relay (Cloudflare Worker): local state and secrets
+node_modules/
+.wrangler/
+.dev.vars
+
 # tooling
 .venv/
 __pycache__/

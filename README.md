@@ -15,10 +15,19 @@ vibration, sound and location; a laptop analyses the data.
 |---|---|
 | `android/` | Phone service (no screens) |
 | `server/` | Receiving server, Python standard library only |
+| `relay/` | Cloudflare Worker that holds uploads in a private R2 bucket until the laptop collects them |
 | `analysis/` | Spectra, idle jolts and candidate sources for one session |
 | `tools/` | Pairing, phone inventory, repository checks |
 
 Start the server with the laptop: `python server/indiag_server.py serve --host 0.0.0.0`
+
+## Relay
+
+Phones upload from any network, so they send chunks to the relay, not to the laptop. Deploy
+with `cd relay && npx wrangler deploy`, then set the admin secret with
+`npx wrangler secret put ADMIN_TOKEN`. The secret, the Worker address and the account name
+stay out of the repository. `RELAY_URL=... ADMIN_TOKEN=... node relay/smoke.mjs` checks a
+deployment against the real bucket.
 
 ## Analyse a drive
 
