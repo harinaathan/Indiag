@@ -63,6 +63,8 @@ def relay_headers(environ):
 
 def relay_call(url, method, path, headers, body=None):
     data = json.dumps(body).encode() if body is not None else None
+    # Cloudflare refuses Python's own User-Agent before the request reaches the relay (error 1010).
+    headers = {"User-Agent": "indiag-tools", **headers}
     request = urllib.request.Request(url + path, data=data, method=method, headers=headers)
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
