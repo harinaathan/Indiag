@@ -1,0 +1,8 @@
+name = "indiag-relay"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+# The Worker reaches the bucket through this binding, so no R2 keys exist on the phone.
+[[r2_buckets]]
+binding = "CHUNKS"
+bucket_name = "indiag-relay"
