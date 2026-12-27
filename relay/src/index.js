@@ -132,7 +132,10 @@ async function completeChunk(request, env, device, match) {
   if (declaredLength(request) === null) return reply(400);
   let names;
   try {
-    names = [...(await request.json()).files];
+    // The phone sends an object of file name to checksum; a plain list of names is accepted too.
+    const { files } = await request.json();
+    if (typeof files !== "object" || files === null) throw new TypeError("files");
+    names = Array.isArray(files) ? files : Object.keys(files);
   } catch {
     return reply(400);
   }

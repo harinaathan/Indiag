@@ -326,3 +326,23 @@ test("a revoked phone can no longer upload", async () => {
   assert.equal((await call("DELETE", "/v1/admin/devices/phone1", { headers: asAdmin })).status, 200);
   assert.equal((await upload("more", "/v1/chunks/1700000000/000002/audio.wav")).status, 401);
 });
+
+test("complete accepts the phone's own format, an object of names to checksums", async () => {
+  await upload("audio");
+  await upload("t,x\n", "/v1/chunks/1700000000/000001/motion.csv");
+  const files = { "audio.wav": sha("audio"), "motion.csv": sha("t,x\n") };
+  const response = await call("POST", `/v1/chunks/${chunkPath}/complete`, {
+    headers: asPhone(), body: JSON.stringify({ files }) });
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).files, files);
+  assert.ok(env.CHUNKS.objects.has(`pending/phone1/${chunkPath}`));
+});
+
+test("complete refuses a file list that is neither a list nor an object", async () => {
+  for (const files of [null, 7, "audio.wav"]) {
+    const response = await call("POST", `/v1/chunks/${chunkPath}/complete`, {
+      headers: asPhone(), body: JSON.stringify({ files }) });
+    assert.equal(response.status, 400, JSON.stringify(files));
+  }
+  assert.equal((await call("POST", `/v1/chunks/${chunkPath}/complete`, { headers: asPhone(), body: "{}" })).status, 400);
+});

@@ -54,7 +54,8 @@ await check("wrong token", fetch(url + "/v1/events", { method: "PUT", body: "x",
 const complete = await check("complete", fetch(`${url}/v1/chunks/${session}/000001/complete`, {
   method: "POST",
   headers: phone,
-  body: JSON.stringify({ files: ["audio.wav", "motion.csv"] }),
+  // The phone sends an object of file name to checksum, so that is what is checked here.
+  body: JSON.stringify({ files: { "audio.wav": sha("hello"), "motion.csv": sha("t,x") } }),
 }), 200);
 const files = (await complete.json()).files;
 const hashesMatch = files?.["audio.wav"] === sha("hello") && files?.["motion.csv"] === sha("t,x");
