@@ -10,6 +10,15 @@ android {
         versionCode = 1
         versionName = "0.1-proto"
     }
+    testOptions {
+        // Say why a test failed in the log, which is all a CI run leaves behind.
+        unitTests.all { test ->
+            test.testLogging {
+                exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+                events("failed")
+            }
+        }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

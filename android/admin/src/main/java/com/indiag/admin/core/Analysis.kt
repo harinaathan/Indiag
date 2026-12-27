@@ -22,7 +22,7 @@ object Analysis {
     const val AXES = "xyz"
 
     class Session(
-        val audio: DoubleArray,
+        val audio: Samples,
         val audioRate: Int,
         val seconds: DoubleArray,
         /** Acceleration by axis (x, y, z), each as long as [seconds]. */
@@ -110,52 +110,20 @@ object Analysis {
             .map { header.zip(it).toMap() }
     }
 
-    /** 16-bit mono PCM from a WAV file, and its sample rate. */
-    fun readWav(bytes: ByteArray): Pair<DoubleArray, Int> {
-        require(bytes.size >= 44 && String(bytes, 0, 4) == "RIFF") { "not a WAV file" }
-        fun int(at: Int) = (bytes[at].toInt() and 0xFF) or ((bytes[at + 1].toInt() and 0xFF) shl 8) or
-            ((bytes[at + 2].toInt() and 0xFF) shl 16) or ((bytes[at + 3].toInt() and 0xFF) shl 24)
-        var rate = 48_000
-        var at = 12
-        while (at + 8 <= bytes.size) {
-            val name = String(bytes, at, 4)
-            val length = int(at + 4)
-            if (name == "fmt ") rate = int(at + 12)
-            if (name == "data") {
-                val available = min(length.toLong() and 0xFFFFFFFFL, (bytes.size - at - 8).toLong()).toInt()
-                val samples = available / 2
-                return DoubleArray(samples) {
-                    val i = at + 8 + 2 * it
-                    ((bytes[i].toInt() and 0xFF) or (bytes[i + 1].toInt() shl 8)).toShort() / 32768.0
-                } to rate
-            }
-            at += 8 + length + (length and 1)
-        }
-        return DoubleArray(0) to rate
-    }
-
     /** All chunks of a session folder, in order. */
     fun load(folder: File): Session {
-        val audio = ArrayList<DoubleArray>()
-        var rate = 48_000
+        val wavs = ArrayList<File>()
         val accel = ArrayList<Map<String, String>>()
         val location = ArrayList<Map<String, String>>()
         for (chunk in folder.listFiles().orEmpty().filter { it.isDirectory }.sortedBy { it.name }) {
-            val wav = File(chunk, "audio.wav")
-            if (wav.exists()) {
-                val (samples, sampleRate) = readWav(wav.readBytes())
-                rate = sampleRate
-                audio += samples
-            }
+            File(chunk, "audio.wav").takeIf { it.isFile }?.let { wavs += it }
             accel += readCsv(File(chunk, "accel.csv"))
             location += readCsv(File(chunk, "location.csv"))
         }
         val usable = accel.filter { row -> listOf("elapsed_ns", "x", "y", "z").all { row[it]?.toDoubleOrNull() != null } }
-        val joined = DoubleArray(audio.sumOf { it.size })
-        var at = 0
-        for (part in audio) { part.copyInto(joined, at); at += part.size }
+        val audio = WavSamples.open(wavs)
         return Session(
-            joined, rate,
+            audio, audio.sampleRate,
             DoubleArray(usable.size) { usable[it].getValue("elapsed_ns").toDouble() / 1e9 },
             Array(3) { axis -> DoubleArray(usable.size) { usable[it].getValue(AXES[axis].toString()).toDouble() } },
             location.mapNotNull { row ->
@@ -194,8 +162,8 @@ object Analysis {
     }
 
     /** Welch average of Hann windows over 1-D pieces: frequencies and RMS amplitude. */
-    fun spectrum(pieces: List<DoubleArray>, rate: Double, seconds: Double = 8.0): Spectrum {
-        val longest = pieces.maxOfOrNull { it.size } ?: 0
+    fun spectrum(pieces: List<Samples>, rate: Double, seconds: Double = 8.0): Spectrum {
+        val longest = pieces.maxOfOrNull { it.length } ?: 0
         val size = min((rate * seconds).toInt(), longest)
         if (size < 16) return Spectrum(DoubleArray(0), DoubleArray(0))
         val window = hanning(size)
@@ -203,11 +171,12 @@ object Analysis {
         var count = 0
         for (piece in pieces) {
             var start = 0
-            while (start <= piece.size - size) {
+            while (start <= piece.length - size) {
+                val samples = piece.read(start, size)
                 var mean = 0.0
-                for (i in 0 until size) mean += piece[start + i]
+                for (i in 0 until size) mean += samples[i]
                 mean /= size
-                val block = DoubleArray(size) { (piece[start + it] - mean) * window[it] }
+                val block = DoubleArray(size) { (samples[it] - mean) * window[it] }
                 val (re, im) = Fft.rfft(block)
                 for (k in total.indices) total[k] += re[k] * re[k] + im[k] * im[k]
                 count++
@@ -339,7 +308,7 @@ object Analysis {
         val vibration = LinkedHashMap<Char, List<Peak>>()
         var resolution = 0.0
         for ((i, axis) in AXES.withIndex()) {
-            val s = spectrum(idle.map { it.data[i] }, seg.rate)
+            val s = spectrum(idle.map { ArraySamples(it.data[i]) }, seg.rate)
             vibration[axis] = peaks(s)
             if (s.freqs.size > 1) resolution = s.freqs[1]
         }

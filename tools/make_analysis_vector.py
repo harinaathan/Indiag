@@ -5,11 +5,15 @@
 The admin app's analysis is a port of analysis/analyse.py. Its tests read the session written here and
 must reproduce the numbers in expected.json, so the two implementations cannot drift apart unnoticed.
 The signals are made up (an engine at 750 rpm, a few jolts, one short drive) and hold no real data.
+The audio is stored as raw samples (audio-<rate>.raw), because .wav files are kept out of the repository
+on purpose; the tests rebuild the WAV files.
 """
 import argparse
 import json
 import pathlib
+import shutil
 import sys
+import tempfile
 import wave
 
 import numpy as np
@@ -50,6 +54,7 @@ def write_chunk(folder, index, start, rng):
     at = start + np.arange(5 * AUDIO_RATE) / AUDIO_RATE
     sound = 0.2 * np.sin(2 * np.pi * 100 * at) + 0.1 * np.sin(2 * np.pi * 200 * at) + rng.normal(0, 0.02, len(at))
     pcm = np.round(np.clip(sound, -1, 1) * 32767).astype("<i2")
+    (folder / f"audio-{AUDIO_RATE}.raw").write_bytes(pcm.tobytes())
     with wave.open(str(folder / "audio.wav"), "wb") as stream:
         stream.setnchannels(1)
         stream.setsampwidth(2)
@@ -69,12 +74,14 @@ def main():
     session = args.out / "session"
     if session.exists():
         sys.exit(f"{session} exists; delete it first")
-    write_chunk(session / "000001", 0, 0.0, rng)
-    write_chunk(session / "000002", 1, CHUNK_SECONDS + GAP_SECONDS, rng)
+    work = pathlib.Path(tempfile.mkdtemp()) / "session"
+    write_chunk(work / "000001", 0, 0.0, rng)
+    write_chunk(work / "000002", 1, CHUNK_SECONDS + GAP_SECONDS, rng)
+    shutil.copytree(work, session, ignore=shutil.ignore_patterns("*.wav"))
 
     expected = {
-        "estimated": jsonable(analyse.analyse(session, cylinders=4)),
-        "given": jsonable(analyse.analyse(session, cylinders=4, rpm=750.0)),
+        "estimated": jsonable(analyse.analyse(work, cylinders=4)),
+        "given": jsonable(analyse.analyse(work, cylinders=4, rpm=750.0)),
         "candidates": [
             {"freq": f, "rpm": r, "cylinders": c, "resolution": res,
              "found": [[o, d] for o, d in analyse.candidates(f, r, c, res)]}
@@ -82,6 +89,7 @@ def main():
             for res in (0.125,)],
     }
     (args.out / "expected.json").write_text(json.dumps(expected, indent=1) + "\n")
+    shutil.rmtree(work.parent)
     print(f"wrote {session} and expected.json")
     print("idle rpm estimated:", expected["estimated"]["rpm"], "jolts:", len(expected["given"]["jolts"]),
           "gaps:", expected["given"]["gaps"])

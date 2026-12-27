@@ -28,7 +28,7 @@ Chunk files are named `audio.wav`, `motion.csv` and so on; `<session>` is digits
 | Request | Meaning |
 |---|---|
 | `PUT /v1/chunks/<session>/<chunk>/<name>` | Store one file. `X-SHA256` (hex of the bytes sent) and `Content-Length` are required. 200 stored or identical repeat, 409 different content under the same name, 422 checksum wrong. |
-| `POST /v1/chunks/<session>/<chunk>/complete` | Body `{"files": [...]}` (at most 12). Returns the stored hashes. When every listed file is held, the chunk is sealed and becomes visible to collectors. |
+| `POST /v1/chunks/<session>/<chunk>/complete` | Body `{"files": {name: sha256, ...}}`, as the phone sends it (a plain list of names also works), at most 12 files. Returns the stored hashes. When every listed file is held, the chunk is sealed and becomes visible to collectors. |
 | `PUT /v1/events` | Replace the phone's event log. |
 
 `manifest.json` cannot be uploaded by a phone; the relay writes it.
@@ -78,22 +78,41 @@ so keep a record of what was collected and skip repeats.
 
 ## Keys
 
-The administrator's private key is the only thing that can read recordings. The chosen custody is the administrator's
-phone alone, ideally as a non-exportable Android Keystore key. **There is no backup: if that phone is lost, every
-recording still on the relay and every one already collected only in encrypted form is unreadable.** Collected
-plaintext should be backed up separately. The Keystore key needs RSA-OAEP with SHA-256 and MGF1 SHA-256 (Android 14
-and later allow the MGF1 digest to be set).
+The administrator's private key is the only thing that can read recordings. It is made inside the administrator
+phone's Android Keystore (RSA 3072, OAEP with SHA-256 and MGF1 SHA-256) and cannot be read out of it.
+**There is no backup: if that phone is lost, every recording still on the relay, and every one already collected,
+is unreadable.** The app keeps collected recordings only on that phone.
 
-The public key goes to each phone at pairing (`tools/pair.py --recipient-key`). It must not come from the relay,
-which could otherwise substitute its own.
+The public key goes to each sensor phone at pairing (`tools/pair.py --recipient-key`, with the file that
+`tools/setup_admin.py` wrote). It must not come from the relay, which could otherwise substitute its own.
 
-## Not yet built
+A sensor phone seals each chunk for the key it was paired with. Pairing it with a different key makes it seal
+afresh, but chunks that were already part-uploaded under the old key stay on the relay and refuse a different
+file under the same name. Discard those with `DELETE /v1/admin/chunks/...` before the phone retries.
 
-- The administrator app itself
-- Per-device storage limits, and the bucket's expiry rule for chunks nobody collects
+## The administrator app
+
+- `tools/setup_admin.py` gives the app its own relay credential (never the root secret), registers it with the
+  relay, and saves the app's public key for pairing. That is all the laptop does.
+- The app collects every fifteen minutes when there is a network, or on demand. Each chunk is downloaded, checked
+  against the relay's hashes, decrypted, stored, and only then deleted from the relay. A chunk it cannot read is
+  reported and left on the relay.
+- Reports are made on the phone by a Kotlin port of `analysis/analyse.py`, tested to give the same numbers. The
+  vehicle (cylinders, idle speed) is entered in the app.
 
 ## Verified
 
-- Files sealed by the phone on an Android 17 (API 37) emulator, pairing with a test key, were decrypted by the
-  Python reference implementation: 15 files, every GCM tag valid. So Android's own crypto provider and the
-  reference agree on RSA-OAEP with SHA-256 and MGF1 SHA-256 (2026-12-27). Not yet tried on the Samsung phone.
+- Files sealed by the sensor app on an Android 17 (API 37) emulator decrypt with the Python reference implementation
+  (15 files, every tag valid), so Android's own crypto agrees with it on RSA-OAEP with SHA-256 and MGF1 SHA-256.
+- The whole chain, on the emulator with a relay running locally: the sensor app records, encrypts and uploads; the
+  admin app collects, decrypts with its Keystore key, and makes a report; the relay ends up empty. A report made
+  from a synthetic session on the phone is byte-for-byte what the Python makes from the same data.
+- That run found two bugs, now fixed: the relay refused the phone's `complete` request (the phone sends an object of
+  checksums, not a list), and a sensor phone reused chunks sealed for a previous key.
+- Not yet tried on the Samsung phone or against the deployed relay.
+
+## Not yet built
+
+- Per-device storage limits, and the bucket's expiry rule for chunks nobody collects
+- A way in the app to discard chunks it cannot read
+- Backup of the administrator's key (a deliberate choice, see above)

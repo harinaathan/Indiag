@@ -14,11 +14,12 @@ vibration, sound and location; a laptop analyses the data.
 
 | Folder | Contents |
 |---|---|
-| `android/` | Phone service (no screens) |
+| `android/app` | Sensor phone service (no screens) |
+| `android/admin` | Administrator's phone app: collects from the relay, decrypts, analyses, shows reports |
 | `server/` | Receiving server, Python standard library only |
 | `relay/` | Cloudflare Worker that holds uploads in a private R2 bucket until an administrator client collects them |
 | `analysis/` | Spectra, idle jolts and candidate sources for one session |
-| `tools/` | Pairing, phone inventory, repository checks |
+| `tools/` | Pairing, administrator setup, phone inventory, repository checks |
 
 Start the server with the laptop: `python server/indiag_server.py serve --host 0.0.0.0`
 
@@ -30,7 +31,21 @@ with `cd relay && npx wrangler deploy`, then set the admin secret with
 stay out of the repository. `RELAY_URL=... ADMIN_TOKEN=... node relay/smoke.mjs` checks a
 deployment against the real bucket.
 
-## Analyse a drive
+## Administrator phone
+
+The administrator's phone does everything except installation: it collects recordings from the relay,
+decrypts them with a key that never leaves the phone, and makes the reports. Install `android/admin` on
+it, then, once, from the laptop:
+
+```
+export INDIAG_ADMIN_TOKEN=...     # the relay's root secret, from your password manager
+python tools/setup_admin.py --relay-url https://RELAY --client-id NAME --out admin.pub
+python tools/pair.py --account NAME --relay-url https://RELAY --recipient-key admin.pub   # each sensor phone
+```
+
+Enter the number of cylinders and the idle speed in the app. See [the relay protocol](docs/05-relay-protocol.md).
+
+## Analyse a drive on the laptop
 
 ```
 python analysis/analyse.py data/server/accounts/NAME/recordings/DEVICE/SESSION \

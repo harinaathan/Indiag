@@ -8,13 +8,38 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 /** The Kotlin analysis must reproduce what analysis/analyse.py makes of the same recorded session. */
 class AnalysisTest {
+    @get:Rule val folder = TemporaryFolder()
+
     private val root = File(javaClass.getResource("/analysis/expected.json")!!.toURI()).parentFile
     private val expected = JSONObject(File(root, "expected.json").readText())
-    private val session = Analysis.load(File(root, "session"))
+    private val session by lazy { Analysis.load(materialise()) }
+
+    /** .wav files are kept out of the repository, so the audio is stored raw and the WAV files are made here. */
+    private fun materialise(): File {
+        val target = File(folder.root, "session")
+        File(root, "session").copyRecursively(target)
+        for (raw in target.walk().filter { it.name.startsWith("audio-") && it.extension == "raw" }.toList()) {
+            val rate = raw.nameWithoutExtension.removePrefix("audio-").toInt()
+            val pcm = raw.readBytes()
+            val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
+                put("RIFF".toByteArray()).putInt(36 + pcm.size).put("WAVE".toByteArray())
+                put("fmt ".toByteArray()).putInt(16).putShort(1).putShort(1)
+                putInt(rate).putInt(rate * 2).putShort(2).putShort(16)
+                put("data".toByteArray()).putInt(pcm.size)
+            }.array()
+            File(raw.parentFile, "audio.wav").writeBytes(header + pcm)
+            raw.delete()
+        }
+        return target
+    }
 
     private fun near(label: String, want: Double, got: Double) =
         assertTrue("$label: want $want, got $got", abs(want - got) <= 1e-6 * max(1.0, abs(want)))
