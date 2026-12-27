@@ -7,8 +7,8 @@ app and account working as before.
 
 ## 1. Rehearse (no change to the phone)
 
-- [ ] Indiag build exists, marked `testOnly` so ownership can be removed over ADB.
-- [ ] On the emulator: set device owner, record after a reboot, then remove ownership.
+- [x] Indiag build exists, with a command to give up ownership.
+- [x] On the emulator: set device owner, record after a restart, then remove ownership.
 - [ ] IT team confirms that work accounts may be added on a managed phone.
 
 ## 2. Inventory
@@ -42,15 +42,26 @@ And for the phone:
 ## 4. Provision
 
 1. Remove every account (Settings → Accounts).
-2. Install Indiag and assign ownership:
+2. Install Indiag and assign ownership (wait until any first-boot setup has finished):
 
 ```
-adb install -t indiag.apk
-adb shell dpm set-device-owner <package>/.AdminReceiver
+adb install -t android/app/build/outputs/apk/debug/app-debug.apk
+adb shell dpm set-device-owner com.indiag.sensor/.AdminReceiver
 adb shell dpm list-owners
+adb shell dumpsys deviceidle whitelist +com.indiag.sensor
 ```
 
-3. If the command is refused, stop, add the accounts back and record the message.
+3. If the ownership command is refused, stop, add the accounts back and record the message.
+4. Pair with the server, then tell the app which Bluetooth device is the car:
+
+```
+python server/indiag_server.py serve --host 0.0.0.0
+python tools/pair.py --account <name> --url https://<laptop address>:8443
+adb shell am broadcast -n com.indiag.sensor/.ControlReceiver -a com.indiag.sensor.BONDED
+adb shell am broadcast -n com.indiag.sensor/.ControlReceiver -a com.indiag.sensor.CAR --es address <AA:BB:CC:DD:EE:FF>
+```
+
+Without a configured car, nothing is recorded.
 
 ## 5. Restore and verify
 
@@ -72,7 +83,8 @@ The only expected difference is the added Indiag app.
 ## Rollback
 
 ```
-adb shell dpm remove-active-admin <package>/.AdminReceiver
+adb shell am broadcast -n com.indiag.sensor/.ControlReceiver -a com.indiag.sensor.RELEASE
+adb uninstall com.indiag.sensor
 ```
 
-This works only for a `testOnly` build. A release build must be able to give up ownership itself.
+Verified on the emulator. Do this before uninstalling; a device owner cannot be uninstalled.

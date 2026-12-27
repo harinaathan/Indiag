@@ -7,6 +7,17 @@ vibration, sound and location; a laptop analyses the data.
 - [Requirements](docs/02-requirements.md)
 - [Open questions](docs/open-questions.md)
 - [Device owner migration](docs/03-device-owner-migration.md)
+- [Prototype results](docs/04-prototype-results.md)
+
+## Layout
+
+| Folder | Contents |
+|---|---|
+| `android/` | Phone service (no screens) |
+| `server/` | Receiving server, Python standard library only |
+| `tools/` | Pairing, phone inventory, repository checks |
+
+Start the server with the laptop: `python server/indiag_server.py serve --host 0.0.0.0`
 
 ## Contributing
 
@@ -17,4 +28,5 @@ Run the checks locally:
 ```
 python -m unittest discover -s tests
 python tools/check_repo.py
+cd android && ./gradlew testDebugUnitTest assembleDebug
 ```
