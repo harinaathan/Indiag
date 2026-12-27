@@ -38,6 +38,7 @@ class ControlReceiver : BroadcastReceiver() {
                     intent.getStringExtra("url"),
                     intent.getStringExtra("token"),
                     intent.getStringExtra("fingerprint"),
+                    intent.getStringExtra("recipient"),
                 )
                 resultData = if (paired) "paired" else "rejected"
             }
