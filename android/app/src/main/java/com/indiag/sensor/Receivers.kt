@@ -53,6 +53,12 @@ class ControlReceiver : BroadcastReceiver() {
             "com.indiag.sensor.SIMULATE" -> CaptureService.connection(
                 context, intent.getStringExtra("address").orEmpty(), intent.getStringExtra("state") == "up",
             )
+            "com.indiag.sensor.APPS" -> {
+                intent.getStringExtra("pause")?.let { AppControl.setPause(context, it) }
+                intent.getStringExtra("qa")?.let { AppControl.setQa(context, it == "on") }
+                resultData = "pause=${AppControl.pausePackages(context).joinToString(",")}; qa=${AppControl.qa(context)}; " +
+                    "snapshots available=${Qa.capture != null}"
+            }
             "com.indiag.sensor.RELEASE" -> {
                 context.stopService(Intent(context, CaptureService::class.java))
                 DeviceOwner.release(context)

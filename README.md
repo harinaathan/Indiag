@@ -9,6 +9,8 @@ vibration, sound and location; a laptop analyses the data.
 - [Device owner migration](docs/03-device-owner-migration.md)
 - [Prototype results](docs/04-prototype-results.md)
 - [Relay protocol](docs/05-relay-protocol.md)
+- [Voice suppression](docs/06-voice-suppression.md)
+- [Player on the admin phone](docs/07-player.md)
 
 ## Layout
 
@@ -19,6 +21,7 @@ vibration, sound and location; a laptop analyses the data.
 | `server/` | Receiving server, Python standard library only |
 | `relay/` | Cloudflare Worker that holds uploads in a private R2 bucket until an administrator client collects them |
 | `analysis/` | Spectra, idle jolts and candidate sources for one session |
+| `voice/` | Two-stage voice suppression: detect speech, then attenuate it parametrically |
 | `tools/` | Pairing, administrator setup, phone inventory, repository checks |
 
 Start the server with the laptop: `python server/indiag_server.py serve --host 0.0.0.0`

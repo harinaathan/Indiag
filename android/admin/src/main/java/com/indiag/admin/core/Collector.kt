@@ -32,7 +32,10 @@ class Collector(
             for (chunk in page.chunks) {
                 try {
                     when (collectOne(chunk)) {
-                        Result.COLLECTED -> { collected++; changed += chunk.id.device to chunk.id.session }
+                        Result.COLLECTED -> {
+                            collected++; changed += chunk.id.device to chunk.id.session
+                            store.recordLatency(chunk.id, chunk.sealedAt, System.currentTimeMillis())
+                        }
                         Result.HELD -> held++
                     }
                 } catch (e: Problem) {
@@ -89,7 +92,7 @@ class Collector(
         private val DEVICE = Regex("[A-Za-z0-9_-]{1,64}")
         private val SESSION = Regex("\\d{1,20}")
         private val CHUNK = Regex("\\d{6,10}")
-        private val FILE = Regex("[a-z_]{1,32}\\.(?:wav|csv|json)")
+        private val FILE = Regex("[a-z_]{1,32}\\.(?:wav|csv|json|bin)")
         private val SHA256 = Regex("[0-9a-f]{64}")
 
         fun sha256(bytes: ByteArray): String =

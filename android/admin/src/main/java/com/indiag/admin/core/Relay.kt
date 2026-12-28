@@ -10,7 +10,8 @@ data class ChunkId(val device: String, val session: String, val chunk: String) {
     override fun toString() = "$device/$session/$chunk"
 }
 
-data class PendingChunk(val id: ChunkId, val files: Map<String, String>)
+/** [sealedAt] is when the last file arrived on the relay (epoch ms), if the relay says. */
+data class PendingChunk(val id: ChunkId, val files: Map<String, String>, val sealedAt: Long? = null)
 data class PendingPage(val chunks: List<PendingChunk>, val cursor: String?)
 class Download(val bytes: ByteArray, val sha256: String)
 
@@ -26,6 +27,9 @@ interface RelayApi {
 
     /** Removes a chunk. Repeating it is harmless. */
     fun delete(id: ChunkId)
+
+    /** Registered sensor phones and the account each was paired to (null if unknown). */
+    fun devices(): List<Pair<String, String?>> = emptyList()
 }
 
 /** The relay over HTTPS, as an administrator client ([adminId] set) or with the root token. */
@@ -47,10 +51,19 @@ class HttpRelay(
                 PendingChunk(
                     ChunkId(c.getString("device"), c.getString("session"), c.getString("chunk")),
                     files.keys().asSequence().associateWith { files.getString(it) },
+                    if (c.has("sealed_at") && !c.isNull("sealed_at")) c.getLong("sealed_at") else null,
                 )
             },
             if (json.isNull("cursor")) null else json.getString("cursor"),
         )
+    }
+
+    override fun devices(): List<Pair<String, String?>> {
+        val list = JSONObject(String(request("GET", "/v1/admin/devices").bytes)).getJSONArray("devices")
+        return (0 until list.length()).map { i ->
+            val d = list.getJSONObject(i)
+            d.getString("id") to (if (d.isNull("account")) null else d.getString("account"))
+        }
     }
 
     override fun download(id: ChunkId, name: String): Download? = try {

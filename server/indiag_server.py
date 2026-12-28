@@ -26,7 +26,7 @@ MAX_BODY = 64 * 1024 * 1024
 MIN_FREE = 1024 * 1024 * 1024
 NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 CHUNK = r"/v1/chunks/(\d{1,20})/(\d{6,10})"
-FILE_PATH = re.compile(CHUNK + r"/([a-z_]{1,32}\.(?:wav|csv|json))")
+FILE_PATH = re.compile(CHUNK + r"/([a-z_]{1,32}\.(?:wav|csv|json|bin))")
 COMPLETE_PATH = re.compile(CHUNK + r"/complete")
 
 

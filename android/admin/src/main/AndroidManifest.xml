@@ -9,14 +9,18 @@
         android:allowBackup="false"
         android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
 
-        <activity android:name=".MainActivity" android:exported="true">
+        <!-- The map player is the app; the older list of sessions, status and reports is reached from its menu. -->
+        <activity android:name=".PlayerActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".MainActivity" android:exported="false" />
 
         <activity android:name=".ReportActivity" android:exported="false" />
+        <activity android:name=".AccountsActivity" android:exported="false" />
+        <activity android:name=".CarEditorActivity" android:exported="false" />
 
         <service
             android:name=".CollectJob"

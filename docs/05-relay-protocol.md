@@ -37,9 +37,10 @@ Chunk files are named `audio.wav`, `motion.csv` and so on; `<session>` is digits
 
 | Request | Meaning |
 |---|---|
-| `GET /v1/admin/pending?cursor=` | Sealed chunks: `{"chunks": [{device, session, chunk, files: {name: sha256}}], "cursor": null or string}`. 100 per page. |
+| `GET /v1/admin/pending?cursor=` | Sealed chunks: `{"chunks": [{device, session, chunk, files: {name: sha256}, sealed_at}], "cursor": null or string}`. 100 per page. |
 | `GET /v1/admin/chunks/<device>/<session>/<chunk>/<name>` | The stored bytes, with `X-SHA256`. |
 | `DELETE /v1/admin/chunks/<device>/<session>/<chunk>` | Remove the chunk's files and its pending entry. Repeating it is harmless. |
+| `GET /v1/admin/devices` | Registered phones: `{"devices": [{id, account}]}`, so the admin phone can place a new phone under its account. |
 | `PUT /v1/admin/devices/<id>` | Register a phone: `{"account", "token_sha256"}`. Replaces any earlier token. |
 | `DELETE /v1/admin/devices/<id>` | Revoke a phone: its next upload is refused. |
 
@@ -116,3 +117,6 @@ file under the same name. Discard those with `DELETE /v1/admin/chunks/...` befor
 - Per-device storage limits, and the bucket's expiry rule for chunks nobody collects
 - A way in the app to discard chunks it cannot read
 - Backup of the administrator's key (a deliberate choice, see above)
+
+
+**Notes.** `sealed_at` is when the relay stored the chunk's last file (epoch ms); the admin phone logs it with the time it stored the chunk in `.latency.csv`. Chunk files may now end in `.bin` (the debug build's screenshots).

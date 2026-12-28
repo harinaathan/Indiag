@@ -43,5 +43,17 @@ class Settings(private val context: Context) {
         get() = prefs.getString("last_run", "Not collected yet").orEmpty()
         set(value) = prefs.edit().putString("last_run", value).apply()
 
+    /** What the player was last set to show; empty means all. */
+    var playerAccount: String
+        get() = prefs.getString("player_account", "").orEmpty()
+        set(value) = prefs.edit().putString("player_account", value).apply()
+
+    var playerDevice: String
+        get() = prefs.getString("player_device", "").orEmpty()
+        set(value) = prefs.edit().putString("player_device", value).apply()
+
+    /** Accounts, sensor phones and cars. Never leaves this phone. */
+    val registry get() = com.indiag.admin.core.Registry(File(context.filesDir, "registry.json"))
+
     val store get() = SessionStore(File(context.filesDir, "sessions"))
 }

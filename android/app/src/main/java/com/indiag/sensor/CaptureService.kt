@@ -5,6 +5,8 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -54,6 +56,12 @@ class CaptureService : Service(), SensorEventListener, LocationListener {
     private val main = Handler(Looper.getMainLooper())
     private val check = Runnable { evaluate() }
     private var ready = false
+    /** The app in front, and the rule (if any) that silences the audio while it is. */
+    @Volatile private var foreground: String? = null
+    @Volatile private var silenceRule: String? = null
+    private var appsQueryFrom = 0L
+    private var usageDenied = false
+    private var installed: List<Pair<String, String>> = emptyList()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -117,6 +125,7 @@ class CaptureService : Service(), SensorEventListener, LocationListener {
         wakeLock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "indiag:capture").apply { acquire() }
         ChunkQueue.recover(queueDir(this)).forEach { log(this, "recovered unfinished chunk $it") }
+        installed = installedApps()
         sessionDir = File(queueDir(this), System.currentTimeMillis().toString())
         synchronized(lock) { chunk = newChunk() }
         worker = HandlerThread("capture").apply { start() }
@@ -129,7 +138,82 @@ class CaptureService : Service(), SensorEventListener, LocationListener {
         getSystemService(LocationManager::class.java)
             .requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, this, worker.looper)
         startAudio()
+        handler.post(::pollApps)
+        handler.postDelayed(::snapshot, AppControl.SNAPSHOT_SECONDS * 1000L)
         handler.postDelayed(::rotate, CHUNK_MS)
+    }
+
+    /** Apps with a launcher icon, for naming the packages in the foreground log. */
+    private fun installedApps(): List<Pair<String, String>> = try {
+        packageManager.queryIntentActivities(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0,
+        ).map { it.activityInfo.packageName to it.loadLabel(packageManager).toString().replace(Regex("[,\\r\\n\"]"), " ") }
+            .distinctBy { it.first }.sortedBy { it.first }
+    } catch (e: Exception) {
+        log(this, "could not list installed apps: $e")
+        emptyList()
+    }
+
+    /** Every few seconds, ask which app came to the front since last time (needs usage access). */
+    private fun pollApps() {
+        if (!running) return
+        try {
+            val now = System.currentTimeMillis()
+            val events = getSystemService(UsageStatsManager::class.java)
+                .queryEvents(if (appsQueryFrom == 0L) now - 10_000 else appsQueryFrom, now)
+            val e = UsageEvents.Event()
+            while (events.hasNextEvent()) {
+                events.getNextEvent(e)
+                when (e.eventType) {
+                    UsageEvents.Event.ACTIVITY_RESUMED -> setForeground(e.packageName, e.timeStamp)
+                    UsageEvents.Event.SCREEN_NON_INTERACTIVE -> setForeground("screen.off", e.timeStamp)
+                    UsageEvents.Event.SCREEN_INTERACTIVE -> setForeground("screen.on", e.timeStamp)
+                }
+            }
+            appsQueryFrom = now
+            usageDenied = false
+        } catch (e: SecurityException) {
+            if (!usageDenied) log(this, "foreground app not logged: usage access not granted")
+            usageDenied = true
+        } catch (e: Exception) {
+            log(this, "foreground app poll failed: $e")
+        }
+        if (running) handler.postDelayed(::pollApps, 2_000)
+    }
+
+    private fun setForeground(app: String, utcMs: Long) {
+        if (app == foreground) return
+        foreground = app
+        val rule = AppControl.rule(app, AppControl.pausePackages(this))
+        silenceRule = rule
+        if (rule != null) log(this, "audio silenced by rule: $rule")
+        writeAppRow(utcMs)
+    }
+
+    private fun writeAppRow(utcMs: Long) {
+        val elapsed = SystemClock.elapsedRealtimeNanos() - (System.currentTimeMillis() - utcMs).coerceAtLeast(0) * 1_000_000
+        synchronized(lock) {
+            chunk?.row("apps", "elapsed_ns,utc_ms,package,rule", "$elapsed,$utcMs,${foreground.orEmpty()},${silenceRule.orEmpty()}")
+        }
+    }
+
+    /** Development only: every few seconds a small screenshot, if switched on and the debug service is enabled. */
+    private fun snapshot() {
+        if (!running) return
+        val take = Qa.capture
+        if (AppControl.qa(this) && take != null) {
+            val app = foreground.orEmpty()
+            take { jpeg ->
+                if (jpeg != null) synchronized(lock) {
+                    chunk?.let { c ->
+                        val at = c.blob("screens.bin", jpeg)
+                        c.row("screens", "elapsed_ns,utc_ms,offset,length,package",
+                            "${SystemClock.elapsedRealtimeNanos()},${System.currentTimeMillis()},$at,${jpeg.size},$app")
+                    }
+                }
+            }
+        }
+        handler.postDelayed(::snapshot, AppControl.SNAPSHOT_SECONDS * 1000L)
     }
 
     @SuppressLint("MissingPermission")
@@ -165,12 +249,17 @@ class CaptureService : Service(), SensorEventListener, LocationListener {
                     log(this, "audio read error $read")
                     break
                 }
+                // A rule matched the app in front: silence, same length, so audio stays in step with the rest.
+                if (silenceRule != null) java.util.Arrays.fill(buffer, 0, read, 0.toByte())
                 synchronized(lock) { chunk?.audio(buffer, read) }
             }
         }
     }
 
     private fun newChunk() = Chunk(sessionDir, sequence, SAMPLE_RATE).also {
+        // Each chunk stands alone: what was in front at its start, and the names of the apps.
+        foreground?.let { app -> it.row("apps", "elapsed_ns,utc_ms,package,rule", "${SystemClock.elapsedRealtimeNanos()},${System.currentTimeMillis()},$app,${silenceRule.orEmpty()}") }
+        installed.forEach { (pkg, label) -> it.row("installed", "package,label", "$pkg,$label") }
         // FR-16: what recorded this chunk.
         it.meta(
             JSONObject()

@@ -38,7 +38,7 @@ class FakeBucket {
       .filter((k) => cursor === undefined || k > cursor);
     const page = keys.slice(0, limit);
     return {
-      objects: page.map((key) => ({ key, customMetadata: this.objects.get(key).customMetadata })),
+      objects: page.map((key) => ({ key, customMetadata: this.objects.get(key).customMetadata, uploaded: new Date(1_700_000_000_000) })),
       truncated: keys.length > limit,
       cursor: page.at(-1),
     };
@@ -230,6 +230,7 @@ test("nothing is pending until a chunk is sealed", async () => {
   assert.deepEqual(after.chunks, [{
     device: "phone1", session: "1700000000", chunk: "000001",
     files: { "audio.wav": sha("audio"), "motion.csv": sha("t,x") },
+    sealed_at: 1_700_000_000_000,
   }]);
   assert.equal(after.cursor, null);
 });
@@ -345,4 +346,29 @@ test("complete refuses a file list that is neither a list nor an object", async 
     assert.equal(response.status, 400, JSON.stringify(files));
   }
   assert.equal((await call("POST", `/v1/chunks/${chunkPath}/complete`, { headers: asPhone(), body: "{}" })).status, 400);
+});
+
+test("an administrator lists the registered phones with their accounts", async () => {
+  await call("PUT", "/v1/admin/devices/phone1", { headers: asAdmin, body: JSON.stringify({ account: "owner", token_sha256: sha(TOKEN) }) });
+  await call("PUT", "/v1/admin/devices/phone2", { headers: asAdmin, body: JSON.stringify({ account: "family", token_sha256: sha("x") }) });
+  // A record from before the account was kept as metadata is still listed with its account.
+  env.CHUNKS.objects.set("_devices/old", { bytes: Buffer.from(JSON.stringify({ account: "legacy", token_sha256: sha("y") })), customMetadata: {} });
+  const listed = await (await call("GET", "/v1/admin/devices", { headers: asAdmin })).json();
+  const byId = Object.fromEntries(listed.devices.map((d) => [d.id, d.account]));
+  assert.equal(byId.phone1, "owner");
+  assert.equal(byId.phone2, "family");
+  assert.equal(byId.old, "legacy");
+  assert.equal((await call("GET", "/v1/admin/devices", { headers: asPhone() })).status, 401);
+  assert.equal((await call("POST", "/v1/admin/devices", { headers: asAdmin })).status, 405);
+});
+
+test("a pending chunk says when it was sealed", async () => {
+  env.CHUNKS.objects.set("pending/phone1/1/000001", { bytes: Buffer.alloc(0), customMetadata: { files: "{}" } });
+  const listed = await (await call("GET", "/v1/admin/pending", { headers: asAdmin })).json();
+  assert.equal(listed.chunks[0].sealed_at, 1_700_000_000_000);
+});
+
+test("screenshot containers are accepted file names", async () => {
+  const body = "jpegs";
+  assert.equal((await upload(body, "/v1/chunks/1700000000/000001/screens.bin")).status, 200);
 });

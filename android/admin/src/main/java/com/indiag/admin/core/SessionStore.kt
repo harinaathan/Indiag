@@ -34,6 +34,11 @@ class SessionStore(val root: File) {
         }
     }
 
+    /** One line per collected chunk: when the relay sealed it and when it was stored here (epoch ms). */
+    fun recordLatency(id: ChunkId, sealedAt: Long?, storedAt: Long) {
+        runCatching { File(root, LATENCY).apply { parentFile?.mkdirs() }.appendText("${id.device},${id.session},${id.chunk},${sealedAt ?: ""},$storedAt\n") }
+    }
+
     fun sessions(): List<Session> = root.listFiles().orEmpty().filter { it.isDirectory && !it.name.startsWith(".") }
         .sortedBy { it.name }
         .flatMap { device ->
@@ -50,5 +55,6 @@ class SessionStore(val root: File) {
 
     companion object {
         const val HASHES = ".relay-hashes.json"
+        const val LATENCY = ".latency.csv"
     }
 }
