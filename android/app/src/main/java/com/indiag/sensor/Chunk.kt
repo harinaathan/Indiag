@@ -12,6 +12,8 @@ class Chunk(sessionDir: File, sequence: Int, private val sampleRate: Int) {
     private val audio = RandomAccessFile(File(part, "audio.wav"), "rw").apply { write(Wav.header(0, sampleRate)) }
     private var audioBytes = 0
     private val streams = HashMap<String, java.io.BufferedWriter>()
+    private val blobs = HashMap<String, java.io.FileOutputStream>()
+    private val blobSizes = HashMap<String, Long>()
 
     fun meta(json: String) = File(part, "meta.json").writeText(json)
 
@@ -27,11 +29,21 @@ class Chunk(sessionDir: File, sequence: Int, private val sampleRate: Int) {
         writer.appendLine(line)
     }
 
+    /** Appends [bytes] to the binary file [name]; returns where they start. */
+    fun blob(name: String, bytes: ByteArray): Long {
+        val out = blobs.getOrPut(name) { java.io.FileOutputStream(File(part, name)) }
+        val at = blobSizes[name] ?: 0L
+        out.write(bytes)
+        blobSizes[name] = at + bytes.size
+        return at
+    }
+
     fun close() {
         audio.seek(0)
         audio.write(Wav.header(audioBytes, sampleRate))
         audio.close()
         streams.values.forEach { it.close() }
+        blobs.values.forEach { it.close() }
         part.renameTo(File(part.parentFile, name))
     }
 }

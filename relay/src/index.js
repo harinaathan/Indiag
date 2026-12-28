@@ -11,6 +11,7 @@
 // own token, revocable). Only token hashes are stored.
 //   PUT    /v1/admin/devices/<id>               register a phone (replaces its token)
 //   DELETE /v1/admin/devices/<id>               revoke a phone
+//   GET    /v1/admin/devices                    registered phones and their accounts
 //   GET    /v1/admin/pending                    sealed chunks waiting to be collected
 //   GET    /v1/admin/chunks/<device>/<session>/<chunk>/<name>   download one file
 //   DELETE /v1/admin/chunks/<device>/<session>/<chunk>          delete a collected chunk
@@ -23,7 +24,7 @@ const MAX_FILES = 12; // keeps a chunk's file list inside R2's limit for object 
 const PAGE = 100;
 const NAME = /^[A-Za-z0-9_-]{1,64}$/;
 const SHA256 = /^[0-9a-f]{64}$/;
-const FILE = "[a-z_]{1,32}\\.(?:wav|csv|json)";
+const FILE = "[a-z_]{1,32}\\.(?:wav|csv|json|bin)";
 const FILE_PATH = new RegExp(`^/v1/chunks/(\\d{1,20})/(\\d{6,10})/(${FILE})$`);
 const COMPLETE_PATH = /^\/v1\/chunks\/(\d{1,20})\/(\d{6,10})\/complete$/;
 const ADMIN = /^\/v1\/admin\/(devices|clients)\/([A-Za-z0-9_-]{1,64})$/;
@@ -173,7 +174,8 @@ async function registerRecord(request, env, key, extra) {
     stored.account = record.account;
   }
   // Registering again replaces the token, as re-pairing does on the laptop server.
-  await env.CHUNKS.put(key, JSON.stringify(stored));
+  // The account is also kept as object metadata, so a listing can show it without opening every record.
+  await env.CHUNKS.put(key, JSON.stringify(stored), extra ? { customMetadata: { account: stored.account } } : undefined);
   return reply(200);
 }
 
@@ -198,9 +200,28 @@ async function pending(env, url) {
   });
   const chunks = page.objects.map((object) => {
     const [, device, session, chunk] = object.key.split("/");
-    return { device, session, chunk, files: JSON.parse(object.customMetadata?.files ?? "{}") };
+    // sealed_at: when the last file of the chunk arrived, so a collector can tell how long it waited.
+    return { device, session, chunk, files: JSON.parse(object.customMetadata?.files ?? "{}"), sealed_at: object.uploaded ? new Date(object.uploaded).getTime() : null };
   });
   return reply(200, { chunks, cursor: page.truncated ? page.cursor : null });
+}
+
+async function devices(env) {
+  const out = [];
+  let cursor;
+  do {
+    const page = await env.CHUNKS.list({ prefix: "_devices/", cursor, limit: 1000, include: ["customMetadata"] });
+    for (const object of page.objects) {
+      let account = object.customMetadata?.account;
+      if (account === undefined) {
+        // Registered before the metadata was kept: read the record itself.
+        account = (await (await env.CHUNKS.get(object.key))?.json())?.account;
+      }
+      out.push({ id: object.key.slice("_devices/".length), account: account ?? null });
+    }
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  return reply(200, { devices: out });
 }
 
 async function download(env, match) {
@@ -232,6 +253,9 @@ async function adminRequest(request, env, pathname, url) {
       return reply(200);
     }
     return reply(405);
+  }
+  if (pathname === "/v1/admin/devices") {
+    return method === "GET" ? devices(env) : reply(405);
   }
   if (pathname === "/v1/admin/pending") {
     return method === "GET" ? pending(env, url) : reply(405);

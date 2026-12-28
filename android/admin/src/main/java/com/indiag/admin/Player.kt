@@ -71,6 +71,11 @@ class Player(private val chunks: List<Timeline.Chunk>, private val listener: Lis
         index = i; offset = t.coerceAtLeast(0.0); seekPending = true; lock.notifyAll()
     }
 
+    /** Moves to a place in a chunk without starting or stopping playback: for scrubbing while paused. */
+    fun jump(at: Int, seconds: Double) = synchronized(lock) {
+        if (at in chunks.indices) { index = at; offset = max(seconds, 0.0); seekPending = true; lock.notifyAll() }
+    }
+
     fun seekTo(seconds: Double) = synchronized(lock) { offset = max(seconds, 0.0); seekPending = true; lock.notifyAll() }
 
     fun release() {
@@ -81,7 +86,12 @@ class Player(private val chunks: List<Timeline.Chunk>, private val listener: Lis
 
     private fun data(i: Int): ChunkData = synchronized(cache) {
         cache.getOrPut(i) {
-            ChunkData(chunks[i], origin, references(chunks[i])).also { if (origin == null) origin = it.firstFix }
+            val began = System.nanoTime()
+            val ref = references(chunks[i]).also { android.util.Log.i("IndiagLatency", "  orientation ${(System.nanoTime() - began) / 1_000_000} ms") }
+            ChunkData(chunks[i], origin, ref).also {
+                if (origin == null) origin = it.firstFix
+                android.util.Log.i("IndiagLatency", "chunk ${chunks[i].dir.name} ready to render in ${(System.nanoTime() - began) / 1_000_000} ms")
+            }
         }.also { cache.keys.filter { k -> k < i - 1 || k > i + 2 }.forEach(cache::remove) }
     }
 

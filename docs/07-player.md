@@ -88,3 +88,20 @@ These are candidates, not diagnoses: several parts can share a frequency, a matc
 frequency, and without gear ratios the engine speed while driving is itself a guess. Turbocharger
 and high-frequency gear-mesh noise are outside what the vibration sensor can see, and tooth counts
 and accessory belt ratios are not in the profile yet.
+
+
+## The screen
+
+The player is the app's only screen. The map fills it. A bar at the top chooses account, sensor phone and car and holds the menu (collect now, accounts and cars, share pairing key, sessions and reports, status). At the bottom, over the map, are one timeline for the whole calendar and clock, and the transport controls. The timeline shows recorded stretches as bars and keeps the line unbroken through gaps. Releasing a scrub jumps to the nearest recorded moment. Zoom cycles All, Day and Hour. Pull the grip up for the playlist, grouped by day and hour, with a flag for each app that was in front; the chips filter by app and mark where it was on the timeline.
+
+## App log and screenshots
+
+The sensor phone writes `apps.csv` (the foreground app, from usage stats, every 2 s), `installed.csv` (package and label) and, if QA is on, `screens.csv` and `screens.bin` (a JPEG every 5 s). The picture-in-picture window shows the last screenshot at or before the playhead, beside the app the log named and the app logged when the shot was taken, so mismatches show.
+
+- Usage access cannot be granted by a device owner. `tools/pair.py` runs `appops set com.indiag.sensor GET_USAGE_STATS allow` after pairing.
+- Screenshots exist only in debug builds (an accessibility service, no content access). Enable with `adb shell settings put secure enabled_accessibility_services com.indiag.sensor/.QaService` and `adb shell am broadcast -n com.indiag.sensor/.ControlReceiver -a com.indiag.sensor.APPS --es qa on`.
+- Pause rules (`--es pause "pkg1,pkg2"`) zero the audio while a listed app is in front. They are set over adb only; server-side configuration (FR-09) is not built.
+
+## Latency
+
+Chunk close (0-60 s) + upload loop (up to 30 s) + collection (periodic job every 15 min, or Collect now) + load. On the emulator a cold chunk loads in about 1.6 s, mostly the rolling-minute orientation. Timing is logged under the tag `IndiagLatency`; relay-to-store times accumulate in `.latency.csv`.

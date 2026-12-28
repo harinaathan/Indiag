@@ -40,6 +40,18 @@ def broadcast(serial, action, **extras):
     return match.group(1)
 
 
+def allow_usage_access(serial):
+    """Lets the app see which app is in front. A device owner cannot grant this one itself, so it is set here."""
+    command = ["adb"] + (["-s", serial] if serial else []) + [
+        "shell", "appops", "set", "com.indiag.sensor", "GET_USAGE_STATS", "allow"]
+    try:
+        subprocess.run(command, capture_output=True, text=True, check=True)
+        print("usage access allowed (the foreground app is logged)")
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        print("could not allow usage access; the foreground app will not be logged. Run: "
+              "adb shell appops set com.indiag.sensor GET_USAGE_STATS allow")
+
+
 def public_key(path):
     """The base64 X.509 SubjectPublicKeyInfo from a PEM file, as the phone expects it."""
     text = pathlib.Path(path).read_text(encoding="ascii").strip()
@@ -117,8 +129,12 @@ def main():
     if args.relay_url:
         if not args.recipient_key:
             sys.exit("--relay-url needs --recipient-key, so that recordings are encrypted")
-        return pair_relay(args)
-    return pair_laptop(args)
+        status = pair_relay(args)
+    else:
+        status = pair_laptop(args)
+    if status == 0:
+        allow_usage_access(args.serial)
+    return status
 
 
 if __name__ == "__main__":

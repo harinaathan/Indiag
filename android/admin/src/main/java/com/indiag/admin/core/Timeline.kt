@@ -44,6 +44,27 @@ object Timeline {
             meta?.optLong("started_elapsed_ns", -1)?.takeIf { it >= 0 })
     }
 
+    /**
+     * Where to start playing for a wall-clock moment: the chunk that holds it and the offset in seconds, or, if
+     * the moment falls in a gap (or outside the recordings), the nearest recorded moment. [chunks] must be in time order.
+     */
+    fun locate(chunks: List<Chunk>, utcMs: Long): Pair<Int, Double>? {
+        if (chunks.isEmpty()) return null
+        chunks.indexOfFirst { utcMs >= it.startUtcMs && utcMs < it.endUtcMs }.let { if (it >= 0) return it to (utcMs - chunks[it].startUtcMs) / 1000.0 }
+        // In a gap: whichever recorded edge is nearer, the end of the chunk before or the start of the one after.
+        val after = chunks.indexOfFirst { it.startUtcMs > utcMs }
+        val before = if (after < 0) chunks.size - 1 else after - 1
+        return when {
+            after < 0 -> before to maxOf(chunks[before].durationMs / 1000.0 - 1.0, 0.0)
+            before < 0 -> after to 0.0
+            utcMs - chunks[before].endUtcMs <= chunks[after].startUtcMs - utcMs -> before to maxOf(chunks[before].durationMs / 1000.0 - 1.0, 0.0)
+            else -> after to 0.0
+        }
+    }
+
+    /** Wall-clock milliseconds for a position in a chunk. */
+    fun wall(chunk: Chunk, seconds: Double) = chunk.startUtcMs + (seconds * 1000).toLong()
+
     fun group(chunks: List<Chunk>, zone: ZoneId = ZoneId.systemDefault()): List<Day> =
         chunks.sortedBy { it.startUtcMs }
             .groupBy { Instant.ofEpochMilli(it.startUtcMs).atZone(zone).toLocalDate() }

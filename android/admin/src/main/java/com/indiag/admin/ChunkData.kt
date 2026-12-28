@@ -1,5 +1,8 @@
 package com.indiag.admin
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import com.indiag.admin.core.AppLog
 import com.indiag.admin.core.Analysis
 import com.indiag.admin.core.Motion
 import com.indiag.admin.core.Orientation
@@ -21,6 +24,10 @@ class ChunkData(
     val seconds: Double
     val frames: List<Motion.Frame>
     val fixes: List<Motion.Fix>
+    val appEvents: List<AppLog.Event> = AppLog.events(chunk.dir)
+    val appLabels: Map<String, String> = AppLog.labels(chunk.dir)
+    private val shots: List<AppLog.Shot> = AppLog.shots(chunk.dir)
+    private var shotCache: Pair<AppLog.Shot, Bitmap?>? = null
 
     /** Dominant vibration axis with its mean removed, at its own rate, with times from the chunk start. */
     val vibTimes: DoubleArray
@@ -31,15 +38,19 @@ class ChunkData(
     private val shifted: DoubleArray by lazy { shiftedVibration() }
 
     init {
+        var t0 = System.nanoTime()
+        fun lap(what: String) { val n = System.nanoTime(); android.util.Log.i("IndiagLatency", "  $what ${(n - t0) / 1_000_000} ms"); t0 = n }
         val wav = File(chunk.dir, "audio.wav")
         val samples = if (wav.isFile) WavSamples.open(listOf(wav)) else null
         rate = samples?.sampleRate ?: 48_000
         val raw = samples?.read(0, samples.length) ?: DoubleArray(0)
         plain = ShortArray(raw.size) { (raw[it] * 32767).roundToInt().coerceIn(-32768, 32767).toShort() }
 
+        lap("audio read")
         val accel = Analysis.readCsv(File(chunk.dir, "accel.csv"))
         val gyro = Analysis.readCsv(File(chunk.dir, "gyro.csv"))
         val location = Analysis.readCsv(File(chunk.dir, "location.csv"))
+        lap("csv read")
         val zero = chunk.startElapsedNs ?: accel.firstOrNull()?.get("elapsed_ns")?.toLongOrNull() ?: 0L
         fun rel(row: Map<String, String>) = ((row["elapsed_ns"]?.toLongOrNull() ?: 0L) - zero) / 1e9
         fun axes(rows: List<Map<String, String>>) = Array(3) { a -> DoubleArray(rows.size) { rows[it]["xyz"[a].toString()]?.toDoubleOrNull() ?: 0.0 } }
@@ -53,7 +64,9 @@ class ChunkData(
             if (lat == null || lon == null) null
             else Motion.Fix(rel(r), lat, lon, r["speed_mps"]?.toDoubleOrNull() ?: 0.0, r["bearing_deg"]?.toDoubleOrNull() ?: 0.0)
         }
+        lap("arrays")
         frames = Motion.frames(vibTimes, vibAxes, DoubleArray(gyro.size) { rel(gyro[it]) }, axes(gyro), fixes, seconds, origin, references, zero / 1e9)
+        lap("motion frames")
     }
 
     /** Where the first fix is, for placing later chunks on the same map. */
@@ -98,6 +111,20 @@ class ChunkData(
         }
         for (k in power.indices) power[k] = Math.sqrt(power[k]) * 2 / size
         return vibRate / size to power
+    }
+
+    /** The app the log says was in front at [utcMs], by name. */
+    fun appNameAt(utcMs: Long): String? = AppLog.at(appEvents, utcMs)?.let { AppLog.name(it.pkg, appLabels) }
+
+    /** The last snapshot at or before [utcMs], decoded, with when it was taken and what the log said then. */
+    class Snapshot(val bitmap: Bitmap, val utcMs: Long, val loggedApp: String)
+
+    fun snapshotAt(utcMs: Long): Snapshot? {
+        val shot = AppLog.shotAt(shots, utcMs) ?: return null
+        val cached = shotCache?.takeIf { it.first === shot }
+        val bitmap = if (cached != null) cached.second else
+            AppLog.jpeg(chunk.dir, shot)?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }.also { shotCache = shot to it }
+        return bitmap?.let { Snapshot(it, shot.utcMs, AppLog.name(shot.pkg, appLabels)) }
     }
 
     fun frameAt(time: Double) = frames.getOrNull((time * Motion.RATE).toInt().coerceIn(0, (frames.size - 1).coerceAtLeast(0)))

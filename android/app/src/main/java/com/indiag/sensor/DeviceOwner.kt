@@ -12,6 +12,8 @@ object DeviceOwner {
         Manifest.permission.ACCESS_FINE_LOCATION,
         Manifest.permission.ACCESS_COARSE_LOCATION,
         Manifest.permission.ACCESS_BACKGROUND_LOCATION,
+        // Which app is in front. Not a runtime permission, so the grant may be refused; usage access is then set by hand.
+        Manifest.permission.PACKAGE_USAGE_STATS,
     )
 
     private fun manager(context: Context) = context.getSystemService(DevicePolicyManager::class.java)
@@ -23,10 +25,12 @@ object DeviceOwner {
     fun provision(context: Context) {
         if (!isOwner(context)) return
         for (permission in PERMISSIONS) {
-            manager(context).setPermissionGrantState(
-                admin(context), context.packageName, permission,
-                DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED,
-            )
+            runCatching {
+                manager(context).setPermissionGrantState(
+                    admin(context), context.packageName, permission,
+                    DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED,
+                )
+            }
         }
         manager(context).setUserControlDisabledPackages(admin(context), listOf(context.packageName))
     }

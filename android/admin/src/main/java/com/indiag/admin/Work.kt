@@ -23,6 +23,7 @@ object Work {
             val relay = settings.relay() ?: return "Not configured: no relay address or credentials."
             val text = try {
                 val outcome = Collector(relay, settings.store, AdminKey::unwrap).run()
+                syncAccounts(settings, relay)
                 // A session that gained chunks needs its report made again.
                 for ((device, session) in outcome.changed) {
                     File(settings.store.root, "$device/$session").listFiles { f -> f.name.startsWith("report") }
@@ -38,6 +39,25 @@ object Work {
             return text
         } finally {
             running.set(false)
+        }
+    }
+
+    /**
+     * Takes each sensor phone's account from the relay, for phones not yet placed in one here.
+     * A placement made on this phone is never overwritten. Failing to reach the list is not an error.
+     */
+    private fun syncAccounts(settings: Settings, relay: com.indiag.admin.core.RelayApi) {
+        try {
+            val registry = settings.registry
+            for ((id, account) in relay.devices()) {
+                if (account == null || !com.indiag.admin.core.Registry.NAME.matches(account)) continue
+                if (registry.accountOf(id) != null) continue
+                registry.addAccount(account)
+                val known = registry.device(id)
+                registry.assign(id, account, known.label, null)
+            }
+        } catch (e: Exception) {
+            // The relay predates the device list, or the network dropped: assign by hand instead.
         }
     }
 

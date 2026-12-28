@@ -15,6 +15,9 @@ class HudView(context: Context) : View(context) {
     private var binHz = 0.0
     private var power = DoubleArray(0)
     private var note = ""
+    /** Space taken by the bars above and below, in pixels, which the readouts and the spectrum keep clear of. */
+    var topInset = 0f
+    var bottomInset = 0f
     private var labels: List<Label> = emptyList()
 
     /** A candidate part for a peak at [hz]. */
@@ -36,8 +39,8 @@ class HudView(context: Context) : View(context) {
 
     override fun onDraw(c: Canvas) {
         val w = width.toFloat(); val h = height.toFloat()
-        spectrum(c, w, h)
-        var y = 18 * d
+        spectrum(c, w, h - bottomInset)
+        var y = topInset + 18 * d
         val f = frame
         val rows = if (f == null) listOf("No motion data in this chunk") else listOf(
             "roll %+.1f°  pitch %+.1f°  yaw %+.1f°/s".format(f.rollDeg, f.pitchDeg, f.yawRateDps),
