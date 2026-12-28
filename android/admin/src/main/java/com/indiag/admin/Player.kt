@@ -32,7 +32,9 @@ class Player(private val chunks: List<Timeline.Chunk>, private val listener: Lis
     private var seekPending = true
     private var track: AudioTrack? = null
     private var trackRate = 0
-    private var origin: Pair<Double, Double>? = null
+    /** Latitude and longitude of the first location fix seen, the origin of every chunk's east/north. */
+    @Volatile var origin: Pair<Double, Double>? = null
+        private set
     private val cache = HashMap<Int, ChunkData>()
     private val worker = Thread(::run, "indiag-player").apply { isDaemon = true; start() }
 

@@ -3,11 +3,13 @@ package com.indiag.admin
 import android.app.Activity
 import android.graphics.Color
 import android.graphics.Typeface
+import android.opengl.GLSurfaceView
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.widget.ArrayAdapter
+import android.widget.FrameLayout
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ListView
@@ -37,9 +39,11 @@ class PlayerActivity : Activity(), Player.Listener {
     private var mode = ChunkData.Mode.PLAIN
     private var seekFrom = 0.0
     private var dragging = false
-    private var loadedTracks = -1
+    private val sent = HashSet<Int>()
 
-    private lateinit var map: MapView
+    private lateinit var surface: GLSurfaceView
+    private lateinit var scene: Scene
+    private lateinit var hud: HudView
     private lateinit var title: TextView
     private lateinit var position: SeekBar
     private lateinit var list: ListView
@@ -64,7 +68,17 @@ class PlayerActivity : Activity(), Player.Listener {
         chunks = Timeline.load(store)
         rows = buildRows()
 
-        map = MapView(this)
+        scene = Scene(TileSource(java.io.File(cacheDir, "tiles")))
+        surface = GLSurfaceView(this).apply {
+            setEGLContextClientVersion(2)
+            setEGLConfigChooser(8, 8, 8, 8, 16, 0)
+            setRenderer(scene)
+        }
+        hud = HudView(this)
+        val stage = FrameLayout(this).apply {
+            addView(surface, FrameLayout.LayoutParams(-1, -1))
+            addView(hud, FrameLayout.LayoutParams(-1, -1))
+        }
         title = TextView(this).apply { textSize = 14f; setPadding(dp(12), dp(4), dp(12), 0); text = if (chunks.isEmpty()) "Nothing collected yet." else "Choose a chunk." }
         position = SeekBar(this).apply {
             max = 600
@@ -116,7 +130,7 @@ class PlayerActivity : Activity(), Player.Listener {
                 val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
                 v.setPadding(bars.left, bars.top, bars.right, bars.bottom); insets
             }
-            addView(map, LinearLayout.LayoutParams(-1, 0, 5f))
+            addView(stage, LinearLayout.LayoutParams(-1, 0, 5f))
             addView(title); addView(position); addView(transport); addView(options)
             addView(list, LinearLayout.LayoutParams(-1, 0, 4f))
         })
@@ -164,14 +178,21 @@ class PlayerActivity : Activity(), Player.Listener {
     override fun onPosition(data: ChunkData, index: Int, seconds: Double, playing: Boolean) {
         val (hz, power) = data.spectrum(seconds)
         val frame = data.frameAt(seconds)
-        val tracks = if (loadedTracks != index) listOf(MapView.Track(
-            DoubleArray(data.frames.size) { data.frames[it].east ?: 0.0 }, DoubleArray(data.frames.size) { data.frames[it].north ?: 0.0 })
-            .takeIf { data.fixes.size >= 2 }).filterNotNull() else null
+        scene.origin = player?.origin
+        if (sent.add(index) && data.fixes.size >= 2) {
+            scene.setTrack(index, DoubleArray(data.frames.size) { data.frames[it].east ?: 0.0 },
+                DoubleArray(data.frames.size) { data.frames[it].north ?: 0.0 })
+        }
+        if (frame != null) {
+            scene.pose = Scene.Pose(frame.east ?: 0.0, frame.north ?: 0.0, frame.headingDeg, frame.rollDeg, frame.pitchDeg,
+                // Suspension travel for a bump: a visual cue, not a measured displacement.
+                (frame.bump[2] * 0.012).coerceIn(-0.12, 0.12), frame.speedMps ?: 0.0)
+        }
+        val note = if (player?.origin == null) "No location yet: no map" else ""
         runOnUiThread {
             if (isDestroyed) return@runOnUiThread
             if (selected != index) { selected = index; list.invalidateViews(); scrollTo(index) }
-            if (tracks != null) { map.setTracks(tracks); loadedTracks = index }
-            map.show(frame, hz, power)
+            hud.show(frame, hz, power, note)
             playPause.text = if (playing) "Pause" else "Play"
             val c = chunks[index]
             title.text = "%s   %d/%d   %.0f / %.0f s".format(
@@ -187,6 +208,10 @@ class PlayerActivity : Activity(), Player.Listener {
         val at = rows.indexOfFirst { it is Row.Item && it.index == index }
         if (at >= 0) list.smoothScrollToPosition(at)
     }
+
+    override fun onResume() { super.onResume(); surface.onResume() }
+
+    override fun onPause() { surface.onPause(); super.onPause() }
 
     override fun onStop() {
         super.onStop()
