@@ -10,6 +10,7 @@ vibration, sound and location; a laptop analyses the data.
 - [Prototype results](docs/04-prototype-results.md)
 - [Relay protocol](docs/05-relay-protocol.md)
 - [Voice suppression](docs/06-voice-suppression.md)
+- [Player on the admin phone](docs/07-player.md)
 
 ## Layout
 

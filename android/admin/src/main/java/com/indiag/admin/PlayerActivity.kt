@@ -1,0 +1,200 @@
+package com.indiag.admin
+
+import android.app.Activity
+import android.graphics.Color
+import android.graphics.Typeface
+import android.os.Bundle
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowInsets
+import android.widget.ArrayAdapter
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ListView
+import android.widget.SeekBar
+import android.widget.TextView
+import com.indiag.admin.core.Timeline
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+/**
+ * A media player for the collected chunks: in time order, grouped by date and hour, played one
+ * after another. The map shows the track, the vehicle's lean and bumps, and the vibration spectrum.
+ */
+class PlayerActivity : Activity(), Player.Listener {
+    private sealed class Row {
+        class Day(val text: String) : Row()
+        class Hour(val text: String) : Row()
+        class Item(val index: Int, val text: String) : Row()
+    }
+
+    private var player: Player? = null
+    private var chunks: List<Timeline.Chunk> = emptyList()
+    private var rows: List<Row> = emptyList()
+    private var selected = -1
+    private var mode = ChunkData.Mode.PLAIN
+    private var seekFrom = 0.0
+    private var dragging = false
+    private var loadedTracks = -1
+
+    private lateinit var map: MapView
+    private lateinit var title: TextView
+    private lateinit var position: SeekBar
+    private lateinit var list: ListView
+    private lateinit var playPause: Button
+    private lateinit var modeButton: Button
+    private lateinit var speedButton: Button
+    private val speeds = doubleArrayOf(0.5, 0.75, 1.0, 1.5, 2.0, 4.0)
+    private var speedAt = 2
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private fun button(label: String, action: () -> Unit) = Button(this).apply {
+        text = label; isAllCaps = false; minWidth = 0; minimumWidth = 0
+        setPadding(dp(4), 0, dp(4), 0)
+        layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f)
+        setOnClickListener { action() }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val store = Settings(this).store
+        chunks = Timeline.load(store)
+        rows = buildRows()
+
+        map = MapView(this)
+        title = TextView(this).apply { textSize = 14f; setPadding(dp(12), dp(4), dp(12), 0); text = if (chunks.isEmpty()) "Nothing collected yet." else "Choose a chunk." }
+        position = SeekBar(this).apply {
+            max = 600
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar, p: Int, fromUser: Boolean) {}
+                override fun onStartTrackingTouch(bar: SeekBar) { dragging = true }
+                override fun onStopTrackingTouch(bar: SeekBar) { dragging = false; player?.seekTo(bar.progress / 10.0) }
+            })
+        }
+        playPause = button("Play") { togglePlay() }
+        modeButton = button(mode.label) { cycleMode() }
+        speedButton = button("1×") { cycleSpeed() }
+        val transport = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(button("⏮") { ensure()?.previous() })
+            addView(button("−30") { ensure()?.skip(-30.0) })
+            addView(button("−10") { ensure()?.skip(-10.0) })
+            addView(playPause)
+            addView(button("Stop") { player?.stop() })
+            addView(button("+10") { ensure()?.skip(10.0) })
+            addView(button("+30") { ensure()?.skip(30.0) })
+            addView(button("⏭") { ensure()?.next() })
+        }
+        val options = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; addView(modeButton); addView(speedButton) }
+
+        list = ListView(this)
+        list.adapter = object : ArrayAdapter<Row>(this, 0, rows) {
+            override fun getViewTypeCount() = 3
+            override fun getItemViewType(position: Int) = when (rows[position]) { is Row.Day -> 0; is Row.Hour -> 1; else -> 2 }
+            override fun isEnabled(position: Int) = rows[position] is Row.Item
+            override fun getView(position: Int, convert: View?, parent: ViewGroup): View {
+                val tv = (convert as? TextView) ?: TextView(context)
+                when (val r = rows[position]) {
+                    is Row.Day -> { tv.text = r.text; tv.textSize = 17f; tv.setTypeface(null, Typeface.BOLD); tv.setPadding(dp(12), dp(10), dp(12), dp(2)); tv.setBackgroundColor(Color.rgb(225, 230, 240)) }
+                    is Row.Hour -> { tv.text = r.text; tv.textSize = 14f; tv.setTypeface(null, Typeface.BOLD); tv.setPadding(dp(20), dp(6), dp(12), dp(2)); tv.setBackgroundColor(Color.rgb(238, 240, 246)) }
+                    is Row.Item -> {
+                        tv.text = (if (r.index == selected) "▶ " else "    ") + r.text; tv.textSize = 15f; tv.setTypeface(null, Typeface.NORMAL)
+                        tv.setPadding(dp(28), dp(10), dp(12), dp(10)); tv.setBackgroundColor(if (r.index == selected) Color.rgb(255, 235, 200) else Color.TRANSPARENT)
+                    }
+                }
+                return tv
+            }
+        }
+        list.setOnItemClickListener { _, _, p, _ -> (rows[p] as? Row.Item)?.let { ensure()?.play(it.index) } }
+
+        setContentView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setOnApplyWindowInsetsListener { v, insets ->
+                val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                v.setPadding(bars.left, bars.top, bars.right, bars.bottom); insets
+            }
+            addView(map, LinearLayout.LayoutParams(-1, 0, 5f))
+            addView(title); addView(position); addView(transport); addView(options)
+            addView(list, LinearLayout.LayoutParams(-1, 0, 4f))
+        })
+    }
+
+    private fun buildRows(): List<Row> {
+        val zone = ZoneId.systemDefault()
+        val day = DateTimeFormatter.ofPattern("EEE d MMM yyyy", Locale.getDefault())
+        val clock = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.getDefault())
+        val out = ArrayList<Row>()
+        for (d in Timeline.group(chunks, zone)) {
+            out += Row.Day(day.format(d.date))
+            for (h in d.hours) {
+                out += Row.Hour("%02d:00  (%d chunks)".format(h.hour, h.chunks.size))
+                for (c in h.chunks) out += Row.Item(chunks.indexOf(c),
+                    "${clock.format(Instant.ofEpochMilli(c.startUtcMs).atZone(zone))}   ${c.durationMs / 1000} s")
+            }
+        }
+        return out
+    }
+
+    private fun ensure(): Player? {
+        if (chunks.isEmpty()) return null
+        return player ?: Player(chunks, this).also { player = it; it.mode = mode }
+    }
+
+    private fun togglePlay() {
+        val p = ensure() ?: return
+        if (p.isPlaying) p.pause() else p.play(if (selected < 0) 0 else -1)
+    }
+
+    private fun cycleMode() {
+        mode = ChunkData.Mode.values()[(mode.ordinal + 1) % 3]
+        modeButton.text = mode.label
+        player?.let { it.mode = mode; it.refresh() }
+    }
+
+    private fun cycleSpeed() {
+        speedAt = (speedAt + 1) % speeds.size
+        speedButton.text = "${speeds[speedAt]}×".replace(".0×", "×")
+        player?.speed = speeds[speedAt]
+    }
+
+    // Called on the player's thread.
+    override fun onPosition(data: ChunkData, index: Int, seconds: Double, playing: Boolean) {
+        val (hz, power) = data.spectrum(seconds)
+        val frame = data.frameAt(seconds)
+        val tracks = if (loadedTracks != index) listOf(MapView.Track(
+            DoubleArray(data.frames.size) { data.frames[it].east ?: 0.0 }, DoubleArray(data.frames.size) { data.frames[it].north ?: 0.0 })
+            .takeIf { data.fixes.size >= 2 }).filterNotNull() else null
+        runOnUiThread {
+            if (isDestroyed) return@runOnUiThread
+            if (selected != index) { selected = index; list.invalidateViews(); scrollTo(index) }
+            if (tracks != null) { map.setTracks(tracks); loadedTracks = index }
+            map.show(frame, hz, power)
+            playPause.text = if (playing) "Pause" else "Play"
+            val c = chunks[index]
+            title.text = "%s   %d/%d   %.0f / %.0f s".format(
+                DateTimeFormatter.ofPattern("d MMM HH:mm:ss", Locale.getDefault()).format(Instant.ofEpochMilli(c.startUtcMs).atZone(ZoneId.systemDefault())),
+                index + 1, chunks.size, seconds, data.seconds)
+            if (!dragging) { position.max = (data.seconds * 10).toInt().coerceAtLeast(1); position.progress = (seconds * 10).toInt() }
+        }
+    }
+
+    override fun onFinished() = runOnUiThread { playPause.text = "Play" }
+
+    private fun scrollTo(index: Int) {
+        val at = rows.indexOfFirst { it is Row.Item && it.index == index }
+        if (at >= 0) list.smoothScrollToPosition(at)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        player?.pause()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        player?.release()
+    }
+}

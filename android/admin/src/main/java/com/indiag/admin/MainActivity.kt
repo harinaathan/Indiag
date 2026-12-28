@@ -65,6 +65,7 @@ class MainActivity : Activity() {
         column.addView(text("Indiag admin", 22f, bold = true))
         column.addView(status)
         column.addView(button("Collect now") { collectNow() })
+        column.addView(button("Play recordings") { startActivity(Intent(this, PlayerActivity::class.java)) })
         column.addView(text("Vehicle", 18f, bold = true))
         column.addView(cylinders)
         column.addView(idleRpm)
