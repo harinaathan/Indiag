@@ -20,8 +20,8 @@ import kotlin.math.sin
  * seen from a chase camera slightly above, behind and to the right. World axes: x east, y up,
  * z south, metres, origin at the first location fix of the session.
  *
- * Roll and pitch come from the phone's gravity direction (see Motion), so their signs depend on
- * how the phone is mounted; ROLL_SIGN and PITCH_SIGN flip them once the mount is known.
+ * Roll (right side down positive) and pitch (nose up positive) are already in the car's axes
+ * (see Orientation); ROLL_SIGN and PITCH_SIGN exist only to flip them if the model's axes disagree.
  */
 class Scene(private val tiles: TileSource) : GLSurfaceView.Renderer {
     class Pose(

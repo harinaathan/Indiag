@@ -83,19 +83,73 @@ class PlayerCoreTest {
         assertEquals(1.0, Sonify.mix(plain, doubleArrayOf(1.0, 1.0, 1.0), 1.0)[2], 0.0)
     }
 
-    @Test fun motionReadsLeanAndBumpsRelativeToRest() {
+    /** A phone mounted off level: [up] is where gravity points in the phone's axes. */
+    private fun rotate(vehicle: DoubleArray, up: DoubleArray, forward: DoubleArray): DoubleArray {
+        val right = Orientation.cross(forward, up)
+        return DoubleArray(3) { forward[it] * vehicle[0] + right[it] * vehicle[1] + up[it] * vehicle[2] }
+    }
+
+    private val tiltedUp = Orientation.unit(doubleArrayOf(0.2, 0.9, 0.4))
+    private val tiltedForward = Orientation.unit(doubleArrayOf(0.0, 0.4, -0.9).let {
+        val d = Orientation.dot(it, tiltedUp); doubleArrayOf(it[0] - d * tiltedUp[0], it[1] - d * tiltedUp[1], it[2] - d * tiltedUp[2]) })
+
+    @Test fun theCommonestOrientationIsTheFlatNormal() {
+        val random = java.util.Random(1)
+        val blocks = (0 until 3000).map { i ->
+            // 70 % of the time at the usual mount; the rest leaning up to 12 degrees, and some spikes.
+            val lean = if (i % 10 < 7) 0.0 else Math.toRadians(random.nextDouble() * 12)
+            val v = doubleArrayOf(0.0, Math.sin(lean) * Orientation.G, Math.cos(lean) * Orientation.G)
+            val p = rotate(v, tiltedUp, tiltedForward)
+            Orientation.Block(i * 0.2, p[0], p[1], p[2])
+        } + Orientation.Block(1.0, 50.0, 0.0, 0.0)
+        val up = Orientation.up(blocks)!!
+        assertTrue("off by ${Orientation.angle(up, tiltedUp)}", Orientation.angle(up, tiltedUp) < 1.0)
+    }
+
+    @Test fun forwardIsFoundFromSpeedingUpAndBraking() {
+        val blocks = ArrayList<Orientation.Block>()
+        val fixes = ArrayList<Pair<Double, Double>>()
+        var speed = 10.0
+        for (i in 0 until 4000) {
+            val t = i * 0.2
+            // Mostly cruising; a burst of speeding up and braking, and of cornering, now and then.
+            val a = if ((i / 150) % 4 == 0) 2.0 * Math.sin(t * 0.8) else 0.0
+            speed += a * 0.2
+            val side = if ((i / 90) % 5 == 0) 1.5 * Math.sin(t * 1.9) else 0.0
+            val p = rotate(doubleArrayOf(a, side, Orientation.G), tiltedUp, tiltedForward)
+            blocks += Orientation.Block(t, p[0], p[1], p[2])
+            if (i % 5 == 0) fixes += t to speed
+        }
+        val ref = Orientation.estimate(blocks, fixes)!!
+        assertTrue(ref.forwardFromGps)
+        assertTrue("forward off by ${Orientation.angle(ref.forward, tiltedForward)}", Orientation.angle(ref.forward, tiltedForward) < 5.0)
+        // With no GPS the guess is still horizontal, and says it is a guess.
+        val guess = Orientation.estimate(blocks, emptyList())!!
+        assertTrue(!guess.forwardFromGps && abs(Orientation.dot(guess.forward, guess.up)) < 1e-9)
+    }
+
+    @Test fun motionReadsLeanInTheCarsAxesWhateverTheMount() {
         val rate = 100.0
-        val n = 6000
+        val n = 9000
         val times = DoubleArray(n) { it / rate }
-        // Phone mounted 10 degrees off level, then the car leans a further 5 degrees (roll) after 30 s.
-        val tilt = DoubleArray(n) { (if (it < 3000) 10.0 else 15.0) * PI / 180 }
-        val ay = DoubleArray(n) { 9.81 * sin(tilt[it]) }
-        val az = DoubleArray(n) { 9.81 * Math.cos(tilt[it]) + (if (it == 1500) 3.0 else 0.0) }
-        val frames = Motion.frames(times, arrayOf(DoubleArray(n), ay, az), DoubleArray(0), arrayOf(), emptyList(), 60.0)
-        assertEquals(1500, frames.size)
-        assertTrue("early roll ${frames[100].rollDeg}", abs(frames[100].rollDeg - (-2.5)) < 0.5)   // mean is 12.5
-        assertTrue("late roll ${frames[1400].rollDeg}", abs(frames[1400].rollDeg - 2.5) < 0.5)
-        assertTrue("bump ${frames[37].bump[2]}", frames.maxOf { abs(it.bump[2]) } > 1.5)
+        val ref = Orientation.Reference(tiltedUp, tiltedForward, true, 1)
+        // Mostly level for the car; from 60 s on it leans 5 degrees right-side-down, then 4 degrees nose-up.
+        val rows = Array(3) { DoubleArray(n) }
+        for (i in 0 until n) {
+            val roll = Math.toRadians(if (i in 6000 until 7500) 5.0 else 0.0)
+            val pitch = Math.toRadians(if (i >= 7500) 4.0 else 0.0)
+            // Up in the car's axes when rolled right-down by `roll` and nosed up by `pitch`.
+            val v = doubleArrayOf(Math.sin(pitch), -Math.sin(roll) * Math.cos(pitch), Math.cos(roll) * Math.cos(pitch))
+            val p = rotate(doubleArrayOf(v[0] * Orientation.G, v[1] * Orientation.G, v[2] * Orientation.G + (if (i == 2000) 3.0 else 0.0)), tiltedUp, tiltedForward)
+            for (k in 0..2) rows[k][i] = p[k]
+        }
+        val frames = Motion.frames(times, rows, DoubleArray(0), arrayOf(), emptyList(), 90.0, reference = ref)
+        assertEquals(2250, frames.size)
+        assertEquals(0.0, frames[100].rollDeg, 0.2)
+        assertEquals(0.0, frames[100].pitchDeg, 0.2)
+        assertEquals(5.0, frames[1650].rollDeg, 0.3)                // 66 s
+        assertEquals(4.0, frames[2200].pitchDeg, 0.3)
+        assertTrue("bump ${frames.maxOf { it.bump[2] }}", frames.maxOf { it.bump[2] } > 1.5)   // up in the car's axes
         assertEquals(null, frames[0].headingDeg)
     }
 

@@ -81,8 +81,15 @@ class Player(private val chunks: List<Timeline.Chunk>, private val listener: Lis
 
     private fun data(i: Int): ChunkData = synchronized(cache) {
         cache.getOrPut(i) {
-            ChunkData(chunks[i], origin).also { if (origin == null) origin = it.firstFix }
+            ChunkData(chunks[i], origin, reference(chunks[i])).also { if (origin == null) origin = it.firstFix }
         }.also { cache.keys.filter { k -> k < i - 1 || k > i + 2 }.forEach(cache::remove) }
+    }
+
+    private val references = HashMap<java.io.File, com.indiag.admin.core.Orientation.Reference?>()
+
+    /** How the phone sits in this chunk's session, worked out once from all its chunks. */
+    private fun reference(chunk: Timeline.Chunk) = chunk.dir.parentFile!!.let { session ->
+        synchronized(references) { references.getOrPut(session) { com.indiag.admin.core.Orientation.forSession(session) } }
     }
 
     private fun open(rate: Int): AudioTrack {

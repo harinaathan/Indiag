@@ -2,6 +2,7 @@ package com.indiag.admin
 
 import com.indiag.admin.core.Analysis
 import com.indiag.admin.core.Motion
+import com.indiag.admin.core.Orientation
 import com.indiag.admin.core.Sonify
 import com.indiag.admin.core.Timeline
 import com.indiag.admin.core.WavSamples
@@ -10,7 +11,11 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** Everything the player needs about one chunk, read once: sound, motion frames, track and vibration. */
-class ChunkData(val chunk: Timeline.Chunk, origin: Pair<Double, Double>?) {
+class ChunkData(
+    val chunk: Timeline.Chunk, origin: Pair<Double, Double>?,
+    /** How the phone sits in the car over the whole session; this chunk's own estimate if null. */
+    reference: Orientation.Reference? = null,
+) {
     val rate: Int
     val plain: ShortArray
     val seconds: Double
@@ -48,7 +53,7 @@ class ChunkData(val chunk: Timeline.Chunk, origin: Pair<Double, Double>?) {
             if (lat == null || lon == null) null
             else Motion.Fix(rel(r), lat, lon, r["speed_mps"]?.toDoubleOrNull() ?: 0.0, r["bearing_deg"]?.toDoubleOrNull() ?: 0.0)
         }
-        frames = Motion.frames(vibTimes, vibAxes, DoubleArray(gyro.size) { rel(gyro[it]) }, axes(gyro), fixes, seconds, origin)
+        frames = Motion.frames(vibTimes, vibAxes, DoubleArray(gyro.size) { rel(gyro[it]) }, axes(gyro), fixes, seconds, origin, reference)
     }
 
     /** Where the first fix is, for placing later chunks on the same map. */

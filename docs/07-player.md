@@ -23,15 +23,25 @@ date and hour, one after another without a gap.
   light personal use is fine; a different provider can be set in `TileSource`.
 - **Vibration spectrum.** 0-250 Hz bars drawn translucently over the scene, for the two seconds around
   the playing position, all three axes combined.
-- **Vehicle motion.** Roll and pitch are the lean of the gravity direction relative to the chunk's
-  own average, so a phone that is not mounted level still reads 0 at rest; steady cornering and
-  braking also read as lean. Yaw rate is the gyroscope's rotation about gravity. Heading and position
-  come from the location fixes. Bumps are the accelerometer minus its own one-second average, in the
-  phone's axes, because the mounting direction in the car is not known. The car body rolls and pitches by those angles about its ground contact, bumps move it up and down
-  a few centimetres (a visual cue, not measured travel), and the wheels turn with the GPS speed.
-  Roll and pitch signs depend on the mount: `ROLL_SIGN` and `PITCH_SIGN` in `Scene` flip them.
+- **Vehicle motion and mounting.** The phone's mounting is found from the recording, not assumed
+  (`core/Orientation.kt`). *Up* is the gravity direction measured most often over the whole session
+  (the mode of a histogram of directions, using only moments when the reading is about 1 g), so the
+  usual resting orientation is the flat normal. *Forward* is the horizontal direction in which the
+  phone is pushed when the GPS speed rises and pulled back when it falls (needs at least 15 clear
+  accelerations); without that it is a guess from how the phone is held (flat: top edge ahead;
+  upright: the back faces ahead), and a guessed forward can swap roll and pitch. Every acceleration
+  and the gyroscope are then rotated into the car's forward / right / up. Roll is positive right
+  side down, pitch nose up, yaw rate right turn. The result is cached per session
+  (`orientation.json`) and made again when the session gains chunks; the first play of a long
+  session waits for it. A phone moved to a new mount mid-session would be averaged wrongly; sessions
+  are separate runs of the sensor app, so a new mount normally means a new session.
+- **Limits.** Steady cornering and braking tilt the measured gravity too, so they read as lean:
+  this is a body-lean display, not a calibrated attitude. Bumps are the accelerometer minus its own
+  one-second average, in the car's axes. The car bobs a few centimetres on bumps (a visual cue, not
+  measured travel) and the wheels turn with the GPS speed.
 
-Tested: timeline order and grouping, the frequency shift (amplitude and every frequency), the motion
-numbers and heading wrap-around, in unit tests; the screen was run on the emulator with synthetic
+Tested: timeline order and grouping, the frequency shift (amplitude and every frequency), finding the
+flat orientation among leaning and speeding-up data, finding forward from GPS, lean in the car's axes
+for an off-level mount, and heading wrap-around, in unit tests; the screen was run on the emulator with synthetic
 chunks (play, skip across a chunk, change sound mode and speed, real tiles loaded). Not yet: sound heard on a real
 phone, a real drive, an hour of chunks (the list loads every chunk's length up front).

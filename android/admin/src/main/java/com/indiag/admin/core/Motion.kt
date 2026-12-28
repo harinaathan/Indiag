@@ -8,13 +8,12 @@ import kotlin.math.hypot
 /**
  * What the vehicle was doing during one chunk, 25 times a second, for drawing on a map.
  *
- * Roll and pitch come from the direction of gravity in the accelerometer, relative to the
- * chunk's own average, so a phone that is not mounted level still reads 0 at rest and the numbers
- * are changes of attitude. Steady cornering and braking also tilt the gravity estimate, so they
- * show up as lean: this is a body-lean display, not a calibrated attitude. Yaw rate is the gyroscope's
- * rotation about gravity. Position and heading come from the location fixes, and the bumps are
- * the accelerometer minus its own slow average. The phone's mounting direction is not known, so
- * forward/side/up accelerations are in the phone's axes unless the mount is aligned with the car.
+ * Everything is in the car's own axes (forward, right, up), found by [Orientation] from the whole
+ * session: the commonest resting orientation of the phone is "flat", so roll and pitch are the lean
+ * away from it. Roll is positive with the right side down, pitch positive with the nose up, yaw
+ * rate positive when turning right. Steady cornering and braking also tilt the measured gravity,
+ * so they show up as lean: this is a body-lean display, not a calibrated attitude. Bumps are the
+ * accelerometer minus its own one-second average. Position and heading come from the location fixes.
  */
 object Motion {
     const val RATE = 25.0
@@ -24,7 +23,7 @@ object Motion {
         val rollDeg: Double,
         val pitchDeg: Double,
         val yawRateDps: Double,
-        /** Bumps in the phone's x, y, z, m/s². */
+        /** Bumps along the car's forward, right and up, m/s². */
         val bump: DoubleArray,
         val east: Double?,
         val north: Double?,
@@ -39,14 +38,19 @@ object Motion {
         times: DoubleArray, accel: Array<DoubleArray>,
         gyroTimes: DoubleArray, gyro: Array<DoubleArray>,
         fixes: List<Fix>, seconds: Double, origin: Pair<Double, Double>? = null,
+        reference: Orientation.Reference? = null,
     ): List<Frame> {
         if (times.size < 2) return emptyList()
         val count = (seconds * RATE).toInt()
         val grid = DoubleArray(count) { it / RATE }
         val a = Array(3) { Analysis.interp(grid, times, accel[it]) }
         val slow = Array(3) { smooth(a[it], (RATE * 1.0).toInt()) }
-        val mean = DoubleArray(3) { slow[it].average() }
-        val rest = tilt(mean[0], mean[1], mean[2])
+        // Without a session reference, this chunk's own commonest orientation stands in for it.
+        val ref = reference ?: Orientation.Blocker().let { b ->
+            for (i in times.indices) b.add(times[i], accel[0][i], accel[1][i], accel[2][i])
+            b.flush()
+            Orientation.estimate(b.blocks, emptyList())
+        } ?: Orientation.Reference(doubleArrayOf(0.0, 0.0, 1.0), doubleArrayOf(0.0, 1.0, 0.0), false, 0)
         val g = if (gyroTimes.size >= 2) Array(3) { Analysis.interp(grid, gyroTimes, gyro[it]) } else null
         val fixTimes = fixes.map { it.time }.toDoubleArray()
         fun along(f: (Fix) -> Double) = if (fixes.size >= 2) Analysis.interp(grid, fixTimes, DoubleArray(fixes.size) { f(fixes[it]) }) else null
@@ -56,25 +60,20 @@ object Motion {
         val bearing = unwrapped(fixes)?.let { Analysis.interp(grid, fixTimes, it) }
         val (lat0, lon0) = origin ?: fixes.firstOrNull()?.let { it.lat to it.lon } ?: (0.0 to 0.0)
         return grid.indices.map { i ->
-            val (roll, pitch) = tilt(slow[0][i], slow[1][i], slow[2][i])
-            // Rotation about the (smoothed) gravity direction.
-            val yaw = g?.let {
-                val gx = slow[0][i]; val gy = slow[1][i]; val gz = slow[2][i]
-                val norm = hypot(hypot(gx, gy), gz).coerceAtLeast(1e-9)
-                (it[0][i] * gx + it[1][i] * gy + it[2][i] * gz) / norm * 180 / PI
-            } ?: 0.0
-            Frame(grid[i], roll - rest.first, pitch - rest.second, yaw,
-                DoubleArray(3) { a[it][i] - slow[it][i] },
+            val lean = ref.toVehicle(slow[0][i], slow[1][i], slow[2][i])
+            // Which way the true vertical leans in the car: rolled right-down puts it toward the left.
+            val roll = atan2(-lean[1], lean[2]) * 180 / PI
+            val pitch = atan2(lean[0], hypot(lean[1], lean[2])) * 180 / PI
+            // Turning right is a clockwise turn seen from above, which is negative about "up".
+            val yaw = g?.let { -(it[0][i] * ref.up[0] + it[1][i] * ref.up[1] + it[2][i] * ref.up[2]) * 180 / PI } ?: 0.0
+            Frame(grid[i], roll, pitch, yaw,
+                ref.toVehicle(a[0][i] - slow[0][i], a[1][i] - slow[1][i], a[2][i] - slow[2][i]),
                 if (lon != null) (lon[i] - lon0) * 111_320.0 * cos(lat0 * PI / 180) else null,
                 if (lat != null) (lat[i] - lat0) * 110_540.0 else null,
                 bearing?.get(i)?.let { ((it % 360) + 360) % 360 },
                 speed?.get(i))
         }
     }
-
-    /** (roll, pitch) in degrees from a gravity reading in the phone's axes. */
-    fun tilt(x: Double, y: Double, z: Double) =
-        atan2(y, z) * 180 / PI to atan2(-x, hypot(y, z)) * 180 / PI
 
     /** Moving average over [width] samples, same length. */
     fun smooth(v: DoubleArray, width: Int): DoubleArray {
