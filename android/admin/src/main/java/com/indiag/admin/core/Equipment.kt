@@ -76,6 +76,8 @@ object Equipment {
         }.sortedBy { it.offsetHz }
     }
 
+    private fun isEngineOrder(s: Source) = s.part.startsWith("camshaft") || s.part.startsWith("crankshaft") || s.part.startsWith("combustion")
+
     /**
      * The engine speed that explains the most of the given peaks, trying each [rpms] hypothesis
      * (or, with none, treating each strong peak as the firing frequency). Returns null if none explains any.
