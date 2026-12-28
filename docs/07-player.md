@@ -24,17 +24,21 @@ date and hour, one after another without a gap.
 - **Vibration spectrum.** 0-250 Hz bars drawn translucently over the scene, for the two seconds around
   the playing position, all three axes combined.
 - **Vehicle motion and mounting.** The phone's mounting is found from the recording, not assumed
-  (`core/Orientation.kt`). *Up* is the gravity direction measured most often over the whole session
-  (the mode of a histogram of directions, using only moments when the reading is about 1 g), so the
-  usual resting orientation is the flat normal. *Forward* is the horizontal direction in which the
-  phone is pushed when the GPS speed rises and pulled back when it falls (needs at least 15 clear
-  accelerations); without that it is a guess from how the phone is held (flat: top edge ahead;
-  upright: the back faces ahead), and a guessed forward can swap roll and pitch. Every acceleration
-  and the gyroscope are then rotated into the car's forward / right / up. Roll is positive right
-  side down, pitch nose up, yaw rate right turn. The result is cached per session
-  (`orientation.json`) and made again when the session gains chunks; the first play of a long
-  session waits for it. A phone moved to a new mount mid-session would be averaged wrongly; sessions
-  are separate runs of the sensor app, so a new mount normally means a new session.
+  (`core/Orientation.kt`), over a **rolling minute**: every 5 s a reference is made from the 60 s
+  centred on that moment, and the references are interpolated between. *Up* is the gravity direction
+  measured most often in the window (the mode of a histogram of directions, using only moments when
+  the reading is about 1 g), so the usual resting orientation is the flat normal. A phone that is taken
+  off its mount or knocked disturbs the reference for about a minute, and the readout says
+  "phone orientation unsettled" while fewer than half of the steady readings agree. *Forward* is
+  the horizontal direction in which the phone is pushed when the GPS speed rises and pulled back when
+  it falls (needs 8 clear accelerations in the window); a minute without them keeps the last good
+  forward, turned to the new up; with none yet it is a guess from how the phone is held (flat: top
+  edge ahead; upright: the back faces ahead), and a guessed forward can swap roll and pitch. Every
+  acceleration and the gyroscope are rotated into the car's forward / right / up. Roll is positive
+  right side down, pitch nose up, yaw rate right turn. A chunk's references are made from it and
+  the chunks either side (the window reaches 30 s into each), so playing starts at once.
+  The window length and the 50 % limit are guesses to tune on real drives; a window centred on a
+  moment looks 30 s ahead as well as behind, which a live display could not.
 - **Limits.** Steady cornering and braking tilt the measured gravity too, so they read as lean:
   this is a body-lean display, not a calibrated attitude. Bumps are the accelerometer minus its own
   one-second average, in the car's axes. The car bobs a few centimetres on bumps (a visual cue, not
@@ -42,6 +46,6 @@ date and hour, one after another without a gap.
 
 Tested: timeline order and grouping, the frequency shift (amplitude and every frequency), finding the
 flat orientation among leaning and speeding-up data, finding forward from GPS, lean in the car's axes
-for an off-level mount, and heading wrap-around, in unit tests; the screen was run on the emulator with synthetic
+for an off-level mount, following a phone moved to a new mount, flagging a phone being handled, and heading wrap-around, in unit tests; the screen was run on the emulator with synthetic
 chunks (play, skip across a chunk, change sound mode and speed, real tiles loaded). Not yet: sound heard on a real
 phone, a real drive, an hour of chunks (the list loads every chunk's length up front).

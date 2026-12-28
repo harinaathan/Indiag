@@ -5,22 +5,26 @@ import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.floor
 import kotlin.math.sqrt
-import org.json.JSONObject
 
 /**
- * How the phone sits in the car, found from the recording itself.
+ * How the phone sits in the car, found from the recording itself, over a rolling minute.
  *
- * "Up" is the gravity direction the phone measured most often over a whole session (the mode of a
- * histogram of directions), so the usual resting orientation is the flat normal and braking, bends
- * and bumps are departures from it. "Forward" is the horizontal direction in which the phone is pushed
- * when the GPS speed rises and pulled back when it falls. Where there is not enough GPS to tell,
- * forward is guessed from how the phone is held (upright facing the driver, or lying flat) and the
- * reference says so. Together they turn any phone-axes vector into the car's forward/right/up.
+ * "Up" is the gravity direction the phone measured most often in the 60 s around a moment (the mode
+ * of a histogram of directions), so the usual resting orientation is the flat normal and braking,
+ * bends and bumps are departures from it. A phone that is taken off its mount, or knocked, only
+ * disturbs the reference for about a minute. "Forward" is the horizontal direction in which the phone is
+ * pushed when the GPS speed rises and pulled back when it falls; when a minute has too little of that,
+ * the last good forward is kept (turned to the new up), and with none yet it is guessed from how the
+ * phone is held. Together they turn any phone-axes vector into the car's forward/right/up.
  */
 object Orientation {
     const val G = 9.80665
 
-    class Reference(val up: DoubleArray, val forward: DoubleArray, val forwardFromGps: Boolean, val blocks: Int) {
+    class Reference(
+        val up: DoubleArray, val forward: DoubleArray, val forwardFromGps: Boolean, val blocks: Int,
+        /** Share of the steady readings in the window that agree with [up], 0..1; low when the phone is being handled. */
+        val share: Double = 1.0,
+    ) {
         val right: DoubleArray = cross(forward, up)
 
         /** [v] in the phone's axes as (forward, right, up) of the car. */
@@ -29,8 +33,6 @@ object Orientation {
             right[0] * x + right[1] * y + right[2] * z,
             up[0] * x + up[1] * y + up[2] * z)
 
-        fun toJson() = JSONObject().put("up", up.toList()).put("forward", forward.toList())
-            .put("gps", forwardFromGps).put("blocks", blocks)
     }
 
     /** One short average of the accelerometer: seconds and x, y, z. */
@@ -48,7 +50,10 @@ object Orientation {
      * The commonest gravity direction among the blocks that look like a car at near-steady speed
      * (the vector is about 1 g long), or null if there are too few.
      */
-    fun up(blocks: List<Block>): DoubleArray? {
+    fun up(blocks: List<Block>): DoubleArray? = upWithShare(blocks)?.first
+
+    /** As [up], with the share of the steady readings that lie within 4 degrees of it. */
+    fun upWithShare(blocks: List<Block>): Pair<DoubleArray, Double>? {
         val quiet = blocks.filter { abs(sqrt(it.x * it.x + it.y * it.y + it.z * it.z) - G) < 0.6 }
         if (quiet.size < 5) return null
         val cells = HashMap<Triple<Int, Int, Int>, Int>()
@@ -65,14 +70,14 @@ object Orientation {
         val near = units.filter { angle(it, seed) < 4.0 }
         val sum = DoubleArray(3)
         for (u in near) for (i in 0..2) sum[i] += u[i]
-        return unit(sum)
+        return unit(sum) to near.size.toDouble() / units.size
     }
 
     /**
      * Forward as the horizontal acceleration that goes with speeding up and slowing down.
      * [fixes] are (seconds, speed m/s); needs enough clear accelerations to agree with each other.
      */
-    fun forward(up: DoubleArray, blocks: List<Block>, fixes: List<Pair<Double, Double>>): DoubleArray? {
+    fun forward(up: DoubleArray, blocks: List<Block>, fixes: List<Pair<Double, Double>>, minimum: Int = 15): DoubleArray? {
         val sum = DoubleArray(3)
         var used = 0
         var from = 0
@@ -93,7 +98,7 @@ object Orientation {
         }
         val length = sqrt(dot(sum, sum))
         // Few samples, or ones that point every which way, would give a direction made of noise.
-        return if (used >= 15 && length / used > 0.2) unit(sum) else null
+        return if (used >= minimum && length / used > 0.2) unit(sum) else null
     }
 
     /** Forward guessed from how the phone is held, for want of GPS. */
@@ -106,9 +111,58 @@ object Orientation {
     }
 
     fun estimate(blocks: List<Block>, fixes: List<Pair<Double, Double>>): Reference? {
-        val up = up(blocks) ?: return null
+        val (up, share) = upWithShare(blocks) ?: return null
         val gps = forward(up, blocks, fixes)
-        return Reference(up, gps ?: guessForward(up), gps != null, blocks.size)
+        return Reference(up, gps ?: guessForward(up), gps != null, blocks.size, share)
+    }
+
+    /** References at moments through a recording; between them the vectors are interpolated. */
+    class Track(val times: DoubleArray, val refs: List<Reference>) {
+        fun at(t: Double): Reference {
+            if (t <= times.first()) return refs.first()
+            if (t >= times.last()) return refs.last()
+            var i = times.binarySearch(t).let { if (it >= 0) return refs[it] else -it - 2 }
+            val w = (t - times[i]) / (times[i + 1] - times[i])
+            val a = refs[i]; val b = refs[i + 1]
+            val up = unit(DoubleArray(3) { a.up[it] * (1 - w) + b.up[it] * w })
+            val rough = DoubleArray(3) { a.forward[it] * (1 - w) + b.forward[it] * w }
+            val d = dot(rough, up)
+            val forward = unit(DoubleArray(3) { rough[it] - d * up[it] })
+            return Reference(up, forward, if (w < 0.5) a.forwardFromGps else b.forwardFromGps, a.blocks, a.share * (1 - w) + b.share * w)
+        }
+    }
+
+    /**
+     * A reference every [step] seconds from [from] to [to], each from the [window] seconds centred
+     * on it. A window with too few steady readings keeps the previous reference.
+     */
+    fun rolling(
+        blocks: List<Block>, fixes: List<Pair<Double, Double>>, from: Double, to: Double,
+        window: Double = 60.0, step: Double = 5.0,
+    ): Track? {
+        val times = ArrayList<Double>(); val refs = ArrayList<Reference>()
+        // Seed forward from everything given (the neighbouring chunks too), for windows with no clear acceleration.
+        var forward = upWithShare(blocks)?.first?.let { forward(it, blocks, fixes, 8) }
+        var fromGps = forward != null
+        var up: DoubleArray? = null
+        var t = from
+        while (t <= to + 1e-9) {
+            val inside = blocks.filter { it.time >= t - window / 2 && it.time <= t + window / 2 }
+            val found = upWithShare(inside)
+            if (found != null) {
+                up = found.first
+                val gps = forward(up, inside, fixes.filter { it.first >= t - window / 2 && it.first <= t + window / 2 }, 8)
+                if (gps != null) { forward = gps; fromGps = true }
+                // A kept forward is only usable if it is still clear of the new up.
+                val usable = forward?.let { f -> val d = dot(f, up); val h = doubleArrayOf(f[0] - d * up[0], f[1] - d * up[1], f[2] - d * up[2]); if (sqrt(dot(h, h)) > 0.3) unit(h) else null }
+                refs += Reference(up, usable ?: guessForward(up).also { fromGps = false }, usable != null && fromGps, inside.size, found.second)
+                times += t
+            } else if (refs.isNotEmpty()) {
+                refs += refs.last(); times += t
+            }
+            t += step
+        }
+        return if (refs.isEmpty()) null else Track(times.toDoubleArray(), refs)
     }
 
     /** Averages of [seconds] of accelerometer rows, so that vibration cancels and gravity remains. */
@@ -128,29 +182,23 @@ object Orientation {
     }
 
     /**
-     * The reference for every chunk of a session folder, from all of them. Cached in the folder,
-     * and made again when the number of chunks changes.
+     * The track for one chunk, from it and its neighbours (the window reaches 30 s into each). [chunks] are
+     * the session's chunk folders in order and [index] the one wanted. Times are the sensors' elapsed seconds.
      */
-    fun forSession(session: File): Reference? {
-        val chunks = session.listFiles().orEmpty().filter { it.isDirectory && !it.name.startsWith(".") }.sortedBy { it.name }
-        val cache = File(session, "orientation.json")
-        if (cache.isFile) runCatching {
-            val j = JSONObject(cache.readText())
-            if (j.getInt("chunks") == chunks.size) {
-                val u = j.getJSONArray("up"); val f = j.getJSONArray("forward")
-                return Reference(DoubleArray(3) { u.getDouble(it) }, DoubleArray(3) { f.getDouble(it) }, j.getBoolean("gps"), j.getInt("blocks"))
-            }
-        }
+    fun forChunk(chunks: List<File>, index: Int): Track? {
         val blocker = Blocker()
         val speeds = ArrayList<Pair<Double, Double>>()
-        for (chunk in chunks) {
-            readRows(File(chunk, "accel.csv"), arrayOf("elapsed_ns", "x", "y", "z")) { blocker.add(it[0] / 1e9, it[1], it[2], it[3]) }
-            readRows(File(chunk, "location.csv"), arrayOf("elapsed_ns", "speed_mps")) { speeds += it[0] / 1e9 to it[1] }
+        var from = Double.NaN; var to = Double.NaN
+        for (i in maxOf(index - 1, 0)..minOf(index + 1, chunks.size - 1)) {
+            readRows(File(chunks[i], "accel.csv"), arrayOf("elapsed_ns", "x", "y", "z")) {
+                blocker.add(it[0] / 1e9, it[1], it[2], it[3])
+                if (i == index) { if (from.isNaN()) from = it[0] / 1e9; to = it[0] / 1e9 }
+            }
+            readRows(File(chunks[i], "location.csv"), arrayOf("elapsed_ns", "speed_mps")) { speeds += it[0] / 1e9 to it[1] }
         }
         blocker.flush()
-        val reference = estimate(blocker.blocks, speeds) ?: return null
-        runCatching { cache.writeText(reference.toJson().put("chunks", chunks.size).toString()) }
-        return reference
+        if (from.isNaN()) return null
+        return rolling(blocker.blocks, speeds, from, to)
     }
 
     /** Streams a CSV, handing over the named columns of every complete row. */

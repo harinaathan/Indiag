@@ -128,6 +128,42 @@ class PlayerCoreTest {
         assertTrue(!guess.forwardFromGps && abs(Orientation.dot(guess.forward, guess.up)) < 1e-9)
     }
 
+    @Test fun theReferenceFollowsARemountedPhoneWithinAboutAMinute() {
+        val upB = Orientation.unit(doubleArrayOf(-0.5, 0.2, 0.84))
+        val fB = Orientation.unit(doubleArrayOf(0.1, 1.0, 0.0).let { val d = Orientation.dot(it, upB); doubleArrayOf(it[0] - d * upB[0], it[1] - d * upB[1], it[2] - d * upB[2]) })
+        // 3 minutes: mount A for 90 s, then the phone is moved to mount B.
+        val blocks = (0 until 900).map { i ->
+            val p = if (i < 450) rotate(doubleArrayOf(0.0, 0.0, Orientation.G), tiltedUp, tiltedForward)
+            else rotate(doubleArrayOf(0.0, 0.0, Orientation.G), upB, fB)
+            Orientation.Block(i * 0.2, p[0], p[1], p[2])
+        }
+        val track = Orientation.rolling(blocks, emptyList(), 0.0, 179.8)!!
+        assertTrue(Orientation.angle(track.at(20.0).up, tiltedUp) < 1.0)
+        assertTrue(Orientation.angle(track.at(160.0).up, upB) < 1.0)
+        // Around the move (a window half in each mount) it is one or the other, never something in between.
+        val mid = track.at(90.0)
+        assertTrue(Orientation.angle(mid.up, tiltedUp) < 1.0 || Orientation.angle(mid.up, upB) < 1.0)
+        // Lean read against the right reference on each side: both read level.
+        val times = DoubleArray(18000) { it / 100.0 }
+        val rows = Array(3) { DoubleArray(18000) }
+        for (i in times.indices) {
+            val p = if (i < 9000) rotate(doubleArrayOf(0.0, 0.0, Orientation.G), tiltedUp, tiltedForward) else rotate(doubleArrayOf(0.0, 0.0, Orientation.G), upB, fB)
+            for (k in 0..2) rows[k][i] = p[k]
+        }
+        val frames = Motion.frames(times, rows, DoubleArray(0), arrayOf(), emptyList(), 180.0, references = track)
+        assertEquals(0.0, frames[25 * 20].rollDeg, 0.5); assertEquals(0.0, frames[25 * 20].pitchDeg, 0.5)
+        assertEquals(0.0, frames[25 * 160].rollDeg, 0.5); assertEquals(0.0, frames[25 * 160].pitchDeg, 0.5)
+    }
+
+    @Test fun aPhoneBeingHandledReadsAsUnsettled() {
+        val random = java.util.Random(7)
+        val blocks = (0 until 300).map { i ->
+            val v = Orientation.unit(doubleArrayOf(random.nextGaussian(), random.nextGaussian(), random.nextGaussian()))
+            Orientation.Block(i * 0.2, v[0] * Orientation.G, v[1] * Orientation.G, v[2] * Orientation.G)
+        }
+        assertTrue(Orientation.rolling(blocks, emptyList(), 30.0, 30.0)!!.at(30.0).share < 0.3)
+    }
+
     @Test fun motionReadsLeanInTheCarsAxesWhateverTheMount() {
         val rate = 100.0
         val n = 9000
@@ -143,7 +179,7 @@ class PlayerCoreTest {
             val p = rotate(doubleArrayOf(v[0] * Orientation.G, v[1] * Orientation.G, v[2] * Orientation.G + (if (i == 2000) 3.0 else 0.0)), tiltedUp, tiltedForward)
             for (k in 0..2) rows[k][i] = p[k]
         }
-        val frames = Motion.frames(times, rows, DoubleArray(0), arrayOf(), emptyList(), 90.0, reference = ref)
+        val frames = Motion.frames(times, rows, DoubleArray(0), arrayOf(), emptyList(), 90.0, references = Orientation.Track(doubleArrayOf(0.0), listOf(ref)))
         assertEquals(2250, frames.size)
         assertEquals(0.0, frames[100].rollDeg, 0.2)
         assertEquals(0.0, frames[100].pitchDeg, 0.2)

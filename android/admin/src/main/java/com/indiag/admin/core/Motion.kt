@@ -8,9 +8,9 @@ import kotlin.math.hypot
 /**
  * What the vehicle was doing during one chunk, 25 times a second, for drawing on a map.
  *
- * Everything is in the car's own axes (forward, right, up), found by [Orientation] from the whole
- * session: the commonest resting orientation of the phone is "flat", so roll and pitch are the lean
- * away from it. Roll is positive with the right side down, pitch positive with the nose up, yaw
+ * Everything is in the car's own axes (forward, right, up), found by [Orientation] over a rolling
+ * minute: the commonest resting orientation of the phone in that minute is "flat", so roll and pitch are
+ * the lean away from it. Roll is positive with the right side down, pitch positive with the nose up, yaw
  * rate positive when turning right. Steady cornering and braking also tilt the measured gravity,
  * so they show up as lean: this is a body-lean display, not a calibrated attitude. Bumps are the
  * accelerometer minus its own one-second average. Position and heading come from the location fixes.
@@ -25,6 +25,8 @@ object Motion {
         val yawRateDps: Double,
         /** Bumps along the car's forward, right and up, m/s². */
         val bump: DoubleArray,
+        /** How settled the phone's orientation was in the minute around this frame, 0..1. */
+        val steadiness: Double,
         val east: Double?,
         val north: Double?,
         val headingDeg: Double?,
@@ -38,15 +40,17 @@ object Motion {
         times: DoubleArray, accel: Array<DoubleArray>,
         gyroTimes: DoubleArray, gyro: Array<DoubleArray>,
         fixes: List<Fix>, seconds: Double, origin: Pair<Double, Double>? = null,
-        reference: Orientation.Reference? = null,
+        references: Orientation.Track? = null,
+        /** The sensors' elapsed seconds at the start of the chunk, to look the references up by. */
+        clock: Double = 0.0,
     ): List<Frame> {
         if (times.size < 2) return emptyList()
         val count = (seconds * RATE).toInt()
         val grid = DoubleArray(count) { it / RATE }
         val a = Array(3) { Analysis.interp(grid, times, accel[it]) }
         val slow = Array(3) { smooth(a[it], (RATE * 1.0).toInt()) }
-        // Without a session reference, this chunk's own commonest orientation stands in for it.
-        val ref = reference ?: Orientation.Blocker().let { b ->
+        // Without a track (no neighbours, no GPS needed), this chunk's own commonest orientation stands in.
+        val own = if (references != null) null else Orientation.Blocker().let { b ->
             for (i in times.indices) b.add(times[i], accel[0][i], accel[1][i], accel[2][i])
             b.flush()
             Orientation.estimate(b.blocks, emptyList())
@@ -60,6 +64,7 @@ object Motion {
         val bearing = unwrapped(fixes)?.let { Analysis.interp(grid, fixTimes, it) }
         val (lat0, lon0) = origin ?: fixes.firstOrNull()?.let { it.lat to it.lon } ?: (0.0 to 0.0)
         return grid.indices.map { i ->
+            val ref = references?.at(clock + grid[i]) ?: own!!
             val lean = ref.toVehicle(slow[0][i], slow[1][i], slow[2][i])
             // Which way the true vertical leans in the car: rolled right-down puts it toward the left.
             val roll = atan2(-lean[1], lean[2]) * 180 / PI
@@ -67,7 +72,7 @@ object Motion {
             // Turning right is a clockwise turn seen from above, which is negative about "up".
             val yaw = g?.let { -(it[0][i] * ref.up[0] + it[1][i] * ref.up[1] + it[2][i] * ref.up[2]) * 180 / PI } ?: 0.0
             Frame(grid[i], roll, pitch, yaw,
-                ref.toVehicle(a[0][i] - slow[0][i], a[1][i] - slow[1][i], a[2][i] - slow[2][i]),
+                ref.toVehicle(a[0][i] - slow[0][i], a[1][i] - slow[1][i], a[2][i] - slow[2][i]), ref.share,
                 if (lon != null) (lon[i] - lon0) * 111_320.0 * cos(lat0 * PI / 180) else null,
                 if (lat != null) (lat[i] - lat0) * 110_540.0 else null,
                 bearing?.get(i)?.let { ((it % 360) + 360) % 360 },

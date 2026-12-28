@@ -34,7 +34,8 @@ class HudView(context: Context) : View(context) {
         val rows = if (f == null) listOf("No motion data in this chunk") else listOf(
             "roll %+.1f°  pitch %+.1f°  yaw %+.1f°/s".format(f.rollDeg, f.pitchDeg, f.yawRateDps),
             "bump fwd %+.2f  side %+.2f  up %+.2f m/s²".format(f.bump[0], f.bump[1], f.bump[2]),
-            f.speedMps?.let { "%.0f km/h".format(it * 3.6) } ?: "")
+            f.speedMps?.let { "%.0f km/h".format(it * 3.6) } ?: "",
+            if (f.steadiness < 0.5) "phone orientation unsettled (being handled?)" else "")
         for (row in rows + note) { if (row.isNotEmpty()) c.drawText(row, 8 * d, y, text); y += 15 * d }
     }
 
