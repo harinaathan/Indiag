@@ -44,11 +44,13 @@ object Work {
     private fun stamp(text: String) =
         SimpleDateFormat("d MMM HH:mm", Locale.getDefault()).format(Date()) + ": " + text
 
-    /** The report for one session, made now if it has not been made since the data or the vehicle changed. */
+    /** The report for one session, made now if it has not been made since the data or the car changed. */
     fun report(context: Context, session: SessionStore.Session): String {
         val settings = Settings(context)
-        val cylinders = settings.cylinders.takeIf { it > 0 }
-        val rpm = settings.idleRpm.takeIf { it > 0 }
+        val car = settings.registry.carFor(session.device, session.session)
+        // A car's details, or the older single set of numbers when no car is chosen.
+        val cylinders = (car?.cylinders ?: settings.cylinders).takeIf { it > 0 }
+        val rpm = (car?.idleRpm ?: settings.idleRpm).takeIf { it > 0 }
         val cache = File(session.dir, "report-c${cylinders ?: 0}-r${rpm?.toInt() ?: 0}.md")
         if (cache.isFile) return cache.readText()
         val text = Analysis.report(Analysis.analyse(Analysis.load(session.dir), cylinders, rpm))
@@ -57,10 +59,14 @@ object Work {
         return text
     }
 
-    fun title(session: SessionStore.Session): String {
+    /** Date, then the sensor phone's name (or the start of its id) and account. */
+    fun title(context: Context, session: SessionStore.Session): String {
         val started = session.session.toLongOrNull()?.let {
             SimpleDateFormat("d MMM yyyy HH:mm", Locale.getDefault()).format(Date(it))
         } ?: session.session
-        return "$started  (${session.device.take(8)})"
+        val registry = Settings(context).registry
+        val device = registry.device(session.device).label.ifEmpty { session.device.take(8) }
+        val account = registry.accountOf(session.device)
+        return "$started  ($device${account?.let { ", $it" } ?: ""})"
     }
 }

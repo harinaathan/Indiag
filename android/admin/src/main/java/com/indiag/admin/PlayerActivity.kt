@@ -13,8 +13,12 @@ import android.widget.FrameLayout
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ListView
+import android.widget.AdapterView
 import android.widget.SeekBar
+import android.widget.Spinner
 import android.widget.TextView
+import com.indiag.admin.core.Analysis
+import com.indiag.admin.core.Equipment
 import com.indiag.admin.core.Timeline
 import java.time.Instant
 import java.time.ZoneId
@@ -33,7 +37,15 @@ class PlayerActivity : Activity(), Player.Listener {
     }
 
     private var player: Player? = null
+    private var allChunks: List<Timeline.Chunk> = emptyList()
     private var chunks: List<Timeline.Chunk> = emptyList()
+    private lateinit var registry: com.indiag.admin.core.Registry
+    private lateinit var settings: Settings
+    private lateinit var accountSpinner: Spinner
+    private lateinit var deviceSpinner: Spinner
+    private var accountChoices: List<String> = emptyList()
+    private var deviceChoices: List<String> = emptyList()
+    private var filtering = false
     private var rows: List<Row> = emptyList()
     private var selected = -1
     private var mode = ChunkData.Mode.PLAIN
@@ -64,8 +76,10 @@ class PlayerActivity : Activity(), Player.Listener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val store = Settings(this).store
-        chunks = Timeline.load(store)
+        settings = Settings(this)
+        registry = settings.registry
+        allChunks = Timeline.load(settings.store)
+        chunks = allChunks
         rows = buildRows()
 
         scene = Scene(TileSource(java.io.File(cacheDir, "tiles")))
@@ -103,6 +117,16 @@ class PlayerActivity : Activity(), Player.Listener {
             addView(button("⏭") { ensure()?.next() })
         }
         val options = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; addView(modeButton); addView(speedButton) }
+        accountSpinner = Spinner(this); deviceSpinner = Spinner(this)
+        val pick = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(p: AdapterView<*>?, v: View?, i: Int, id: Long) { if (!filtering) applyFilter(p === accountSpinner) }
+            override fun onNothingSelected(p: AdapterView<*>?) {}
+        }
+        accountSpinner.onItemSelectedListener = pick; deviceSpinner.onItemSelectedListener = pick
+        val filters = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(accountSpinner, LinearLayout.LayoutParams(0, -2, 1f)); addView(deviceSpinner, LinearLayout.LayoutParams(0, -2, 1f))
+        }
 
         list = ListView(this)
         list.adapter = object : ArrayAdapter<Row>(this, 0, rows) {
@@ -131,9 +155,57 @@ class PlayerActivity : Activity(), Player.Listener {
                 v.setPadding(bars.left, bars.top, bars.right, bars.bottom); insets
             }
             addView(stage, LinearLayout.LayoutParams(-1, 0, 5f))
-            addView(title); addView(position); addView(transport); addView(options)
+            addView(title); addView(position); addView(transport); addView(options); addView(filters)
             addView(list, LinearLayout.LayoutParams(-1, 0, 4f))
         })
+        setupFilters()
+    }
+
+    private val ALL_ACCOUNTS = "All accounts"
+    private val NO_ACCOUNT = "Not in an account"
+    private val ALL_PHONES = "All sensor phones"
+
+    private fun phoneName(id: String) = registry.device(id).label.ifEmpty { id.take(8) }
+
+    /** Fills both choosers from what is collected, restoring the last choice. */
+    private fun setupFilters() {
+        filtering = true
+        val present = allChunks.map { it.device }.distinct()
+        accountChoices = listOf(ALL_ACCOUNTS) + registry.accountNames().filter { a -> present.any { registry.accountOf(it) == a } } +
+            (if (present.any { registry.accountOf(it) == null }) listOf(NO_ACCOUNT) else emptyList())
+        accountSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, accountChoices)
+        accountSpinner.setSelection(accountChoices.indexOf(settings.playerAccount.ifEmpty { ALL_ACCOUNTS }).coerceAtLeast(0))
+        fillDevices(settings.playerDevice)
+        filtering = false
+        applyFilter(false)
+    }
+
+    private fun fillDevices(keep: String) {
+        val account = accountChoices[accountSpinner.selectedItemPosition]
+        val present = allChunks.map { it.device }.distinct().filter { accountMatches(account, it) }
+        deviceChoices = listOf("") + present
+        deviceSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, listOf(ALL_PHONES) + present.map(::phoneName))
+        deviceSpinner.setSelection(deviceChoices.indexOf(keep).coerceAtLeast(0))
+    }
+
+    private fun accountMatches(account: String, device: String) = when (account) {
+        ALL_ACCOUNTS -> true
+        NO_ACCOUNT -> registry.accountOf(device) == null
+        else -> registry.accountOf(device) == account
+    }
+
+    private fun applyFilter(accountChanged: Boolean) {
+        if (accountChanged) { filtering = true; fillDevices(""); filtering = false }
+        val account = accountChoices.getOrElse(accountSpinner.selectedItemPosition) { ALL_ACCOUNTS }
+        val device = deviceChoices.getOrElse(deviceSpinner.selectedItemPosition) { "" }
+        settings.playerAccount = if (account == ALL_ACCOUNTS) "" else account
+        settings.playerDevice = device
+        player?.release(); player = null
+        selected = -1; sent.clear(); scene.clearTracks()
+        chunks = allChunks.filter { accountMatches(account, it.device) && (device.isEmpty() || it.device == device) }
+        rows = buildRows()
+        (list.adapter as ArrayAdapter<Row>).apply { clear(); addAll(rows) }
+        title.text = if (chunks.isEmpty()) "Nothing collected for this choice." else "Choose a chunk."
     }
 
     private fun buildRows(): List<Row> {
@@ -188,11 +260,28 @@ class PlayerActivity : Activity(), Player.Listener {
                 // Suspension travel for a bump: a visual cue, not a measured displacement.
                 (frame.bump[2] * 0.012).coerceIn(-0.12, 0.12), frame.speedMps ?: 0.0)
         }
-        val note = if (player?.origin == null) "No location yet: no map" else ""
+        val c0 = chunks.getOrNull(index)
+        val car = c0?.let { registry.carFor(it.device, it.session) }
+        val labels = ArrayList<HudView.Label>()
+        if (car != null && hz > 0) {
+            val freqs = DoubleArray(power.size) { it * hz }
+            val found = Analysis.peaks(Analysis.Spectrum(freqs, power), count = 6, prominence = 4.0, lowest = 3.0)
+            val speed = frame?.speedMps
+            val rpm = Equipment.bestRpm(car, speed, found.map { it.freq }, hz)
+            val sources = Equipment.sources(car, speed, rpm)
+            for (p in found) Equipment.match(p.freq, sources, hz).firstOrNull()?.let { labels += HudView.Label(p.freq, it.source.part.substringBefore(" (").substringBefore(":").take(30)) }
+        }
+        val note = listOfNotNull(
+            if (player?.origin == null) "No location yet: no map" else null,
+            when {
+                c0 == null -> null
+                car != null -> "Car: ${car.name}"
+                else -> "No car for this session: part names need one (Accounts and cars)"
+            }).joinToString("\n")
         runOnUiThread {
             if (isDestroyed) return@runOnUiThread
             if (selected != index) { selected = index; list.invalidateViews(); scrollTo(index) }
-            hud.show(frame, hz, power, note)
+            hud.show(frame, hz, power, note, labels)
             playPause.text = if (playing) "Pause" else "Play"
             val c = chunks[index]
             title.text = "%s   %d/%d   %.0f / %.0f s".format(

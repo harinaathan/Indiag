@@ -15,15 +15,23 @@ class HudView(context: Context) : View(context) {
     private var binHz = 0.0
     private var power = DoubleArray(0)
     private var note = ""
+    private var labels: List<Label> = emptyList()
+
+    /** A candidate part for a peak at [hz]. */
+    class Label(val hz: Double, val text: String)
 
     private val d = resources.displayMetrics.density
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textSize = 12 * d; color = Color.BLACK; setShadowLayer(3 * d, 0f, 0f, Color.WHITE)
     }
     private val bars = Paint().apply { color = Color.argb(110, 255, 140, 0) }
+    private val mark = Paint().apply { color = Color.argb(200, 160, 60, 0); strokeWidth = 1.5f * resources.displayMetrics.density }
+    private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 11 * resources.displayMetrics.density; color = Color.rgb(90, 30, 0); setShadowLayer(3f, 0f, 0f, Color.WHITE)
+    }
 
-    fun show(f: Motion.Frame?, spectrumBinHz: Double, spectrum: DoubleArray, status: String) {
-        frame = f; binHz = spectrumBinHz; power = spectrum; note = status; invalidate()
+    fun show(f: Motion.Frame?, spectrumBinHz: Double, spectrum: DoubleArray, status: String, parts: List<Label> = emptyList()) {
+        frame = f; binHz = spectrumBinHz; power = spectrum; note = status; labels = parts; invalidate()
     }
 
     override fun onDraw(c: Canvas) {
@@ -50,5 +58,14 @@ class HudView(context: Context) : View(context) {
             c.drawRect((k - 1) * barW, h - frac * top, k * barW, h, bars)
         }
         for (hz in listOf(0, 50, 100, 150, 200)) c.drawText("$hz Hz", hz / 250f * w + 2 * d, h - 6 * d, text)
+        // Candidate parts, written upward from the top of the bar at each labelled peak.
+        for (l in labels) {
+            val k = Math.round(l.hz / binHz).toInt().coerceIn(1, power.size - 1)
+            val frac = ((20 * log10(max(power[k], 1e-6)) + 50) / 60).coerceIn(0.0, 1.0).toFloat()
+            val x = (l.hz / 250f * w).toFloat()
+            val y = h - frac * top - 6 * d
+            c.drawLine(x, h, x, y + 3 * d, mark)
+            c.save(); c.rotate(-90f, x, y); c.drawText("%.0f Hz  %s".format(l.hz, l.text), x, y - 3 * d, label); c.restore()
+        }
     }
 }

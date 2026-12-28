@@ -18,6 +18,8 @@
 
         <activity android:name=".ReportActivity" android:exported="false" />
         <activity android:name=".PlayerActivity" android:exported="false" />
+        <activity android:name=".AccountsActivity" android:exported="false" />
+        <activity android:name=".CarEditorActivity" android:exported="false" />
 
         <service
             android:name=".CollectJob"

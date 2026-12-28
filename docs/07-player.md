@@ -49,3 +49,42 @@ flat orientation among leaning and speeding-up data, finding forward from GPS, l
 for an off-level mount, following a phone moved to a new mount, flagging a phone being handled, and heading wrap-around, in unit tests; the screen was run on the emulator with synthetic
 chunks (play, skip across a chunk, change sound mode and speed, real tiles loaded). Not yet: sound heard on a real
 phone, a real drive, an hour of chunks (the list loads every chunk's length up front).
+
+## Accounts, sensor phones and cars
+
+Where you choose what to look at:
+
+- **Accounts and cars** (main screen). An account holds any number of sensor phones and any number of
+  cars. Sensor phones that have uploaded but are not in an account are listed at the top to be
+  assigned (the app only sees device ids; which account a phone was paired to is held by the
+  relay, not sent to the admin phone, so you assign it here once, using the names you paired with).
+  A phone may have a usual car. Car details are the profile template's fields the analysis uses:
+  cylinders, displacement, fuel, turbo, idle speed (A/C off and on), drive, overall gear ratios,
+  final drive and tyre size. They are kept in the phone's private storage only, never uploaded.
+- **Which car a session uses:** the one chosen for that session (report screen, "Car: ... (change)"),
+  else its sensor phone's usual car, else the account's only car. With two cars and no choice the app
+  does not guess; it says so and names nothing.
+- **Player:** two choosers under the controls, account and sensor phone, filter the list; the last
+  choice is remembered.
+- **Reports** use the session's car for cylinders and idle speed (the earlier single pair of numbers
+  is only a fallback).
+
+## Parts named on the spectrum
+
+On the spectrum overlay, each strong peak is labelled with the likeliest part from the session's car
+(`core/Equipment.kt`), written upward from the peak with its frequency:
+
+- Engine orders from an engine speed: idle (and idle with A/C) when stopped; each gear's speed
+  when moving, if the profile has gear ratios, final drive and tyre size; otherwise the strongest
+  peaks are each tried as the firing frequency and the one that explains most peaks wins.
+  Camshaft/valvetrain (0.5x), crank/flywheel/pulleys (1x), combustion pulses (firing frequency, for mounts
+  and exhaust), second firing harmonic, accessory drive (2x; the real belt ratio is not in the profile).
+- Wheel and driveline from speed and tyre: wheel/tyre (1x), tyre/brake disc/hub bearing (2x), FWD
+  driveshaft and CV joints (3x), RWD/AWD propeller shaft and universal joints, differential pinion.
+- Fixed bands: engine rocking on its mounts (8-20 Hz), wheel hop (10-16 Hz), body, steering wheel or seat shake
+  (18-35 Hz).
+
+These are candidates, not diagnoses: several parts can share a frequency, a match allows 3 % of the
+frequency, and without gear ratios the engine speed while driving is itself a guess. Turbocharger
+and high-frequency gear-mesh noise are outside what the vibration sensor can see, and tooth counts
+and accessory belt ratios are not in the profile yet.

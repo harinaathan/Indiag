@@ -52,7 +52,8 @@ class ReportActivity : Activity() {
             addView(LinearLayout(this@ReportActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(pad, pad, pad, pad)
-                addView(TextView(this@ReportActivity).apply { text = Work.title(session); textSize = 18f })
+                addView(TextView(this@ReportActivity).apply { text = Work.title(this@ReportActivity, session); textSize = 18f })
+                addView(carChooser(session))
                 addView(share)
                 addView(body)
                 addView(delete)
@@ -73,5 +74,29 @@ class ReportActivity : Activity() {
                 }
             }
         }.start()
+    }
+
+    /** Shows the car this session is processed with, and lets the owner pick another of the account's cars. */
+    private fun carChooser(session: com.indiag.admin.core.SessionStore.Session): Button {
+        val registry = Settings(this).registry
+        val account = registry.accountOf(session.device)
+        val cars = account?.let { registry.cars(it) }.orEmpty()
+        val current = registry.carFor(session.device, session.session)
+        return Button(this).apply {
+            isAllCaps = false
+            text = when {
+                account == null -> "Sensor phone not in an account: set it up under Accounts and cars"
+                cars.isEmpty() -> "No car in $account yet: add one under Accounts and cars"
+                current == null -> "Car: choose one (account $account has ${cars.size})"
+                else -> "Car: ${current.name} (change)"
+            }
+            isEnabled = cars.isNotEmpty()
+            setOnClickListener {
+                Ui.choose(this@ReportActivity, "Car for this session", cars.map { it.name }) { i ->
+                    registry.setSessionCar(session.device, session.session, cars[i].id)
+                    recreate()
+                }
+            }
+        }
     }
 }

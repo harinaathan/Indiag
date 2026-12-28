@@ -37,6 +37,8 @@ class Scene(private val tiles: TileSource) : GLSurfaceView.Renderer {
     @Volatile private var tracksChanged = true
     var zoom = 17
 
+    fun clearTracks() { tracks.clear(); tracksChanged = true }
+
     fun setTrack(chunk: Int, east: DoubleArray, north: DoubleArray) {
         tracks[chunk] = ribbon(east, north, 1.6)
         tracksChanged = true
